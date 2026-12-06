@@ -101,9 +101,15 @@ public class ErpStatementService {
         this.ocrTimeoutSeconds = ocrTimeoutSeconds;
     }
 
-    @SuppressWarnings("unchecked")
-    public Map<String, Object> parse(MultipartFile file) throws Exception {
-        if (file == null || file.isEmpty()) throw new IllegalArgumentException("파일을 선택하세요.");
+    /** 여러 파일(사진 여러 장 등)의 쪽을 한데 모아 초안을 만든다. 같은 거래처·같은 날짜 쪽은 draftsFrom 이 한 전표로 묶는다. */
+    public Map<String, Object> parse(List<MultipartFile> files) throws Exception {
+        if (files == null || files.stream().allMatch(f -> f == null || f.isEmpty())) throw new IllegalArgumentException("파일을 선택하세요.");
+        List<Map<String, Object>> pages = new ArrayList<>();
+        for (MultipartFile file : files) if (file != null && !file.isEmpty()) pages.addAll(readPages(file));
+        return draftsFrom(pages);
+    }
+
+    private List<Map<String, Object>> readPages(MultipartFile file) throws Exception {
         List<Map<String, Object>> pages = null;
         if (gemini.enabled() && file.getSize() <= StatementGemini.MAX_INLINE_BYTES) {
             try {
@@ -114,7 +120,7 @@ public class ErpStatementService {
             }
         }
         if (pages == null) pages = readWithOcr(file);
-        return draftsFrom(pages);
+        return pages;
     }
 
     private static String mimeType(MultipartFile file) throws java.io.IOException {

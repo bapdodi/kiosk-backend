@@ -1,5 +1,6 @@
 package com.example.demo.controller;
 
+import java.util.List;
 import java.util.Map;
 
 import org.springframework.http.MediaType;
@@ -97,8 +98,8 @@ public class ErpReceivingController {
 
     /** 거래명세서 PDF/사진을 읽어 입고 격자에 채울 초안을 돌려준다. ERP 에는 쓰지 않는다. */
     @PostMapping(value = "/statement", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
-    public ResponseEntity<?> statement(@RequestParam("file") MultipartFile file) {
-        return handle(() -> erpStatementService.parse(file));
+    public ResponseEntity<?> statement(@RequestParam("file") List<MultipartFile> files) {
+        return handle(() -> erpStatementService.parse(files));
     }
 
     /** 저장한 명세서에서 거래처/품명 짝을 배운다. 맞게 제안했는지, 고쳤는지가 모두 학습된다. */
