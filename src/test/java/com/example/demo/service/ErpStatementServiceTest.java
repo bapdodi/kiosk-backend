@@ -335,4 +335,15 @@ class ErpStatementServiceTest {
         assertEquals(1, drafts.size());
         assertEquals(2, ((List<?>) drafts.get(0).get("lines")).size());
     }
+
+    @Test
+    void inParallelRunsAtOnceKeepsOrderAndRethrowsTheOriginalError() throws Exception {
+        long start = System.currentTimeMillis();
+        List<Integer> out = ErpStatementService.inParallel(List.of(3, 1, 2), n -> { Thread.sleep(300); return n * 10; });
+        assertEquals(List.of(30, 10, 20), out);
+        assertTrue(System.currentTimeMillis() - start < 800, "동시에 돌지 않았다");
+        var e = org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class, () -> ErpStatementService.inParallel(List.of(1, 2),
+                n -> { if (n == 2) throw new IllegalArgumentException("명세서를 읽지 못했습니다"); return n; }));
+        assertEquals("명세서를 읽지 못했습니다", e.getMessage());
+    }
 }

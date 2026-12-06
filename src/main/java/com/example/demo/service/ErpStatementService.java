@@ -105,8 +105,38 @@ public class ErpStatementService {
     public Map<String, Object> parse(List<MultipartFile> files) throws Exception {
         if (files == null || files.stream().allMatch(f -> f == null || f.isEmpty())) throw new IllegalArgumentException("파일을 선택하세요.");
         List<Map<String, Object>> pages = new ArrayList<>();
-        for (MultipartFile file : files) if (file != null && !file.isEmpty()) pages.addAll(readPages(file));
+        for (List<Map<String, Object>> p : inParallel(files.stream().filter(f -> f != null && !f.isEmpty()).toList(), this::readPages)) {
+            pages.addAll(p);
+        }
         return draftsFrom(pages);
+    }
+
+    interface Work<T, R> { R apply(T item) throws Exception; }
+
+    /**
+     * 파일 읽기·품목 고르기(Gemini 한 번에 30~45초)를 동시에 돌린다. 차례로 돌면 사진 두 장이 90초를 넘겨
+     * 운영 앞단(Cloudflare 100초, Vercel 120초)이 끊고 화면엔 "서버에 연결할 수 없습니다"가 떴다.
+     */
+    static <T, R> List<R> inParallel(List<T> items, Work<T, R> work) throws Exception {
+        if (items.size() <= 1) {
+            List<R> out = new ArrayList<>();
+            for (T item : items) out.add(work.apply(item));
+            return out;
+        }
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(Math.min(items.size(), 4));
+        try {
+            List<java.util.concurrent.Future<R>> futures = new ArrayList<>();
+            for (T item : items) futures.add(pool.submit(() -> work.apply(item)));
+            List<R> out = new ArrayList<>();
+            for (java.util.concurrent.Future<R> f : futures) out.add(f.get());
+            return out;
+        } catch (java.util.concurrent.ExecutionException e) {
+            // 원래 예외(IllegalArgumentException 등)를 그대로 던져야 화면에 맞는 문구가 나간다.
+            if (e.getCause() instanceof Exception cause) throw cause;
+            throw e;
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     private List<Map<String, Object>> readPages(MultipartFile file) throws Exception {
@@ -214,7 +244,13 @@ public class ErpStatementService {
                 }
             }
             draft.remove("lastPart");
-            matchItems(draft);
+        }
+        try {
+            inParallel(drafts, d -> { matchItems(d); return d; });
+        } catch (Exception e) {
+            throw e instanceof RuntimeException r ? r : new IllegalStateException(e);  // matchItems 는 확인 예외를 안 던진다
+        }
+        for (Map<String, Object> draft : drafts) {
             draft.put("totalMatched", totalMatched((List<Map<String, Object>>) draft.get("lines"),
                     (Long) draft.get("sumAmount"), (java.util.Set<Long>) draft.remove("numbers")));
         }
