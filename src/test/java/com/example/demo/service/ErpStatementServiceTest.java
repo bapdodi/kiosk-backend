@@ -317,4 +317,22 @@ class ErpStatementServiceTest {
                 page("2026-11-06", "태은플라자 (1/1)", 800L))).get("drafts");
         assertEquals(List.of(3, 1, 1), drafts.stream().map(d -> ((List<?>) d.get("lines")).size()).toList());
     }
+
+    @Test
+    void severalFilesOfTheSameVendorBecomeOneVoucher() throws Exception {
+        // 사진 두 장을 한 번에 올리면 두 파일의 쪽을 모아 한 전표로 묶는다(파일마다 따로 읽으면 전표가 둘로 갈렸다).
+        StatementGemini ai = mock(StatementGemini.class);
+        when(ai.enabled()).thenReturn(true);
+        when(ai.read(any(), anyString()))
+                .thenReturn(List.of(page("2026-11-05", "태은플라자 (1/1)", 500L)))
+                .thenReturn(List.of(page("2026-11-05", "태은플라자 (1/1)", 600L)));
+        when(erp.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(1);
+        when(erp.queryForList(anyString())).thenReturn(List.of(Map.of("CODE", 792, "NAME", "태은플라자", "SAUP", "1278657442")));
+        ErpStatementService svc = new ErpStatementService(erp, mock(ErpReceivingService.class), itemRepo, vendorRepo, ai, "", 600);
+        var jpg = new org.springframework.mock.web.MockMultipartFile("file", "a.jpg", "image/jpeg", new byte[] {1, 2, 3, 4});
+        var jpg2 = new org.springframework.mock.web.MockMultipartFile("file", "b.jpg", "image/jpeg", new byte[] {5, 6, 7, 8});
+        List<Map<String, Object>> drafts = (List<Map<String, Object>>) svc.parse(List.of(jpg, jpg2)).get("drafts");
+        assertEquals(1, drafts.size());
+        assertEquals(2, ((List<?>) drafts.get(0).get("lines")).size());
+    }
 }
