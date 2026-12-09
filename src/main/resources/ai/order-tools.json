@@ -1,7 +1,7 @@
 [
   {
     "name": "search_products",
-    "description": "기존 상품 목록 화면에서 검색한다. 반환된 position은 화면 상품 순서다. 짧은 상품명으로 검색하고 여러 후보는 손님에게 확인한다.",
+    "description": "기존 상품 목록 화면에서 검색한다. 반환된 position은 화면 상품 순서다. 짧은 상품명으로 검색한다. 손님이 보기만 원하면 말없이 또는 짧게 끝내고, 질문하거나 여러 후보 중 골라야 할 때만 답한다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -31,7 +31,8 @@
   },
   {
     "name": "select_product_option",
-    "description": "기존 상품 상세 화면에서 규격 버튼과 수량을 선택한다. 장바구니에는 아직 담지 않는다. 손님에게 맞는지 확인할 때 사용한다.",
+    "behavior": "NON_BLOCKING",
+    "description": "기존 상품 상세 화면에서 규격 버튼과 수량을 선택한다. 장바구니에는 아직 담지 않는다. 질문이 함께 없으면 말없이 도구만 호출하고 대답하지 않는다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -54,7 +55,7 @@
   },
   {
     "name": "add_to_cart",
-    "description": "손님이 요청한 상품·규격·수량을 장바구니에 추가한다. 옵션은 조회한 optionId만 사용한다. 주문 접수는 하지 않는다.",
+    "description": "손님이 요청한 상품·규격·수량을 장바구니에 추가한다. 옵션은 조회한 optionId만 사용한다. 주문 접수는 하지 않는다. 성공하면 '담았습니다.'라고 짧게만 답한다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -85,7 +86,7 @@
   },
   {
     "name": "set_cart_quantity",
-    "description": "손님이 요청한 장바구니 줄의 수량을 변경한다. 0이면 해당 줄을 삭제한다.",
+    "description": "손님이 요청한 장바구니 줄의 수량을 변경한다. 0이면 해당 줄을 삭제한다. 성공하면 '변경했습니다.' 또는 '뺐습니다.'라고 짧게만 답한다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -104,7 +105,7 @@
   },
   {
     "name": "prepare_review",
-    "description": "상호와 상품이 정해지면 기존 주문 확인 화면을 열고 reviewId를 발급받는다. 반환된 상호, 상품명, 규격, 수량을 모두 음성으로 읽고 주문을 접수할지 물어본다. 그 뒤 손님의 새로운 명확한 확답을 받아야 confirm_order를 호출할 수 있다.",
+    "description": "상호와 상품이 정해지면 기존 주문 확인 화면을 열고 reviewId를 발급받는다. 확인 화면을 연 뒤 '주문 접수할까요?'라고 짧게 묻는다(손님이 내역을 물어볼 때만 상세히 읽는다). 그 뒤 손님의 새로운 명확한 확답을 받아야 confirm_order를 호출할 수 있다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {}
@@ -135,7 +136,7 @@
   },
   {
     "name": "select_customer",
-    "description": "손님이 확인한 등록 상호를 선택한다. 손님이 비회원이라고 한 경우 customerCode 1196을 사용한다. 주문 접수는 하지 않는다.",
+    "description": "손님이 확인한 등록 상호를 선택한다. 손님이 비회원이라고 한 경우 customerCode 1196을 사용한다. 주문 접수는 하지 않는다. 선택 후 '네.' 또는 '말씀하세요.'처럼 한마디로만 답한다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -150,7 +151,7 @@
   },
   {
     "name": "confirm_order",
-    "description": "prepare_review로 내용을 읽어 준 뒤 손님의 새로운 명확한 주문 확답을 받았을 때만 실제 주문을 접수한다. 현재 reviewId가 필요하다. 수정/취소/애매한 대답에는 호출하지 않는다. 성공 응답이 와야 완료라고 안내한다.",
+    "description": "prepare_review로 확인을 물은 뒤 손님의 새로운 명확한 주문 확답을 받았을 때만 실제 주문을 접수한다. 현재 reviewId가 필요하다. 수정/취소/애매한 대답에는 호출하지 않는다. 성공 응답이 오면 '주문 완료했습니다.'라고만 짧게 말하고 마친다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -165,7 +166,8 @@
   },
   {
     "name": "navigate_screen",
-    "description": "기존 주문 화면을 실제로 이동한다. 상품 목록으로 나가/상품 목록 보여줘=products, 장바구니 보여줘=cart, 뒤로=back, 상호 선택=buyer, 주문 확인=review, 처음으로=welcome. 상품/상호/수량을 지우지 않고 통화도 유지한다. 전체 상품 요청이면 resetSearch=true. 접수 기능은 없다.",
+    "behavior": "NON_BLOCKING",
+    "description": "기존 주문 화면을 실제로 이동한다. 상품 목록으로 나가/상품 목록 보여줘=products, 장바구니 보여줘=cart, 뒤로=back, 상호 선택=buyer, 주문 확인=review, 처음으로=welcome. 상품/상호/수량을 지우지 않고 통화도 유지한다. 전체 상품 요청이면 resetSearch=true. 접수 기능은 없다. 질문이 함께 없으면 말없이 도구만 호출하고 대답하지 않는다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -199,7 +201,8 @@
   },
   {
     "name": "select_category",
-    "description": "기존 상품 분류 탭을 선택한다. 먼저 get_categories로 ID를 확인한다. 전체는 mainCategoryId=all. 검색은 초기화하고 해당 분류 목록을 연다.",
+    "behavior": "NON_BLOCKING",
+    "description": "기존 상품 분류 탭을 선택한다. 먼저 get_categories로 ID를 확인한다. 전체는 mainCategoryId=all. 검색은 초기화하고 해당 분류 목록을 연다. 질문이 함께 없으면 말없이 도구만 호출하고 대답하지 않는다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -230,7 +233,8 @@
   },
   {
     "name": "open_list_product",
-    "description": "현재 목록에서 첫번째/세번째 등 손님이 말한 순서의 상품을 실제로 연다. 상품/옵션/장바구니는 바꾸지 않는다.",
+    "behavior": "NON_BLOCKING",
+    "description": "현재 목록에서 첫번째/세번째 등 손님이 말한 순서의 상품을 실제로 연다. 상품/옵션/장바구니는 바꾸지 않는다. 질문이 함께 없으면 말없이 도구만 호출하고 대답하지 않는다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -246,7 +250,8 @@
   },
   {
     "name": "update_product_selection",
-    "description": "기존 상품 상세의 선택 상태를 바꾼다. 수량만 3개로 바꿔/규격 중자로 선택 같은 부분 변경도 가능하다. 생략한 규격과 수량은 유지한다. productId 생략 시 현재 상세 상품. 규격은 get_product_options의 실제 group name과 value만 쓴다. 장바구니에 담지 않는다.",
+    "behavior": "NON_BLOCKING",
+    "description": "기존 상품 상세의 선택 상태를 바꾼다. 수량만 3개로 바꿔/규격 중자로 선택 같은 부분 변경도 가능하다. 생략한 규격과 수량은 유지한다. productId 생략 시 현재 상세 상품. 규격은 get_product_options의 실제 group name과 value만 쓴다. 장바구니에 담지 않는다. 질문이 함께 없으면 말없이 도구만 호출하고 대답하지 않는다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -282,7 +287,7 @@
   },
   {
     "name": "add_current_selection",
-    "description": "지금 선택한 것 담아줘/이거 담아줘일 때 현재 상세 화면의 실제 규격·수량대로 담는다. 수량만 지정할 수도 있다. 규격을 아직 고르지 않았으면 묻는다.",
+    "description": "지금 선택한 것 담아줘/이거 담아줘일 때 현재 상세 화면의 실제 규격·수량대로 담는다. 수량만 지정할 수도 있다. 규격을 아직 고르지 않았으면 묻는다. 성공하면 '담았습니다.'라고 짧게만 답한다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -294,7 +299,8 @@
   },
   {
     "name": "show_product_image",
-    "description": "기존 상품 상세의 사진을 다음/이전/특정 번호로 전환한다.",
+    "behavior": "NON_BLOCKING",
+    "description": "기존 상품 상세의 사진을 다음/이전/특정 번호로 전환한다. 질문이 함께 없으면 말없이 도구만 호출하고 대답하지 않는다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -318,7 +324,8 @@
   },
   {
     "name": "scroll_screen",
-    "description": "지금 보고 있는 기존 화면이나 상품 목록/규격/장바구니를 위/아래/맨 위/맨 아래로 스크롤한다.",
+    "behavior": "NON_BLOCKING",
+    "description": "지금 보고 있는 기존 화면이나 상품 목록/규격/장바구니를 위/아래/맨 위/맨 아래로 스크롤한다. 질문이 함께 없으면 말없이 도구만 호출하고 대답하지 않는다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -348,7 +355,7 @@
   },
   {
     "name": "prepare_clear_cart",
-    "description": "손님이 전체 비우기 또는 새로 주문을 요청하면 사용한다. clear_cart는 장바구니만, reset_order는 장바구니와 상호를 초기화한다. 반환 확인 ID를 받고 비울지 음성으로 물은 뒤 새로운 확답을 받아야 confirm_clear_cart가 실행된다. 접수된 주문을 취소하는 기능은 아니다.",
+    "description": "손님이 전체 비우기 또는 새로 주문을 요청하면 사용한다. clear_cart는 장바구니만, reset_order는 장바구니와 상호를 초기화한다. 반환 확인 ID를 받고 비울지 짧게 물은 뒤 새로운 확답을 받아야 confirm_clear_cart가 실행된다. 접수된 주문을 취소하는 기능은 아니다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -364,7 +371,7 @@
   },
   {
     "name": "confirm_clear_cart",
-    "description": "prepare_clear_cart로 비울지 물은 뒤 새로운 명확한 확답을 받았을 때만 미접수 장바구니를 비운다. 처음으로/뒤로/상품 목록 이동에는 사용하지 않는다.",
+    "description": "prepare_clear_cart로 비울지 물은 뒤 새로운 명확한 확답을 받았을 때만 미접수 장바구니를 비운다. 처음으로/뒤로/상품 목록 이동에는 사용하지 않는다. 성공하면 '비웠습니다.'라고 짧게만 답한다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {
@@ -379,7 +386,7 @@
   },
   {
     "name": "end_call",
-    "description": "손님이 통화 종료/AI 그만이라고 요청하면 통화만 끝낸다. 장바구니와 주문 화면은 보존한다. 마지막 인사를 짧게 한다.",
+    "description": "손님이 통화 종료/AI 그만이라고 요청하면 통화만 끝낸다. 장바구니와 주문 화면은 보존한다. '통화를 종료합니다.'처럼 한마디로만 짧게 말한다.",
     "parameters": {
       "type": "OBJECT",
       "properties": {}

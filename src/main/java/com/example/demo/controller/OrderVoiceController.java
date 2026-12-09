@@ -16,6 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 import com.example.demo.entity.OrderVoiceLog;
 import com.example.demo.service.OrderVoiceService;
 
+import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -27,14 +28,34 @@ public class OrderVoiceController {
     private final OrderVoiceService service;
 
     @GetMapping("/status")
-    public Map<String, Boolean> status() {
-        return Map.of("available", service.available());
+    public Map<String, Object> status() {
+        return service.status();
     }
 
     @PostMapping("/session")
     public ResponseEntity<?> session() {
         try {
             return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.createSession());
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).cacheControl(CacheControl.noStore())
+                    .body(Map.of("error", e.getReason()));
+        }
+    }
+
+    @PostMapping("/flash-session")
+    public ResponseEntity<?> flashSession() {
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.createFlashSession());
+        } catch (ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).cacheControl(CacheControl.noStore())
+                    .body(Map.of("error", e.getReason()));
+        }
+    }
+
+    @PostMapping("/turn")
+    public ResponseEntity<?> flashTurn(@Valid @RequestBody OrderVoiceService.FlashTurnRequest request) {
+        try {
+            return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(service.runFlashTurn(request));
         } catch (ResponseStatusException e) {
             return ResponseEntity.status(e.getStatusCode()).cacheControl(CacheControl.noStore())
                     .body(Map.of("error", e.getReason()));
