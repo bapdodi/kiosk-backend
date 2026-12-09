@@ -45,19 +45,25 @@ class OrderVoiceServiceTest {
         assertEquals("AUDIO", request.at("/bidiGenerateContentSetup/generationConfig/responseModalities/0").asText());
         assertEquals("ko-KR", request.at("/bidiGenerateContentSetup/inputAudioTranscription/languageCodes/0").asText());
         assertEquals("START_SENSITIVITY_LOW", request.at("/bidiGenerateContentSetup/realtimeInputConfig/automaticActivityDetection/startOfSpeechSensitivity").asText());
+        assertEquals("16000", request.at("/bidiGenerateContentSetup/contextWindowCompression/triggerTokens").asText());
         var tools = request.at("/bidiGenerateContentSetup/tools/0/functionDeclarations");
         assertEquals(23, tools.size());
         var instruction = request.at("/bidiGenerateContentSetup/systemInstruction/parts/0/text").asText();
         assertTrue(instruction.contains("주문 완료했습니다."));
-        assertTrue(instruction.contains("말없이 도구만 실행"));
-        assertTrue(instruction.contains("질문 응답"));
+        assertTrue(instruction.contains("말없이 도구만 호출"));
+        assertTrue(instruction.contains("손님이 질문할 때"));
         var silentTools = java.util.Set.of("navigate_screen", "select_category", "open_list_product",
-                "select_product_option", "update_product_selection", "show_product_image", "scroll_screen");
+                "select_product_option", "update_product_selection", "show_product_image", "scroll_screen",
+                "search_products", "select_customer");
         boolean hasConfirmation = false;
         boolean hasNavigation = false;
+        boolean hasSearchSilent = false;
         for (var tool : tools) {
             var name = tool.path("name").asText();
             if (name.equals("confirm_order")) hasConfirmation = true;
+            if (name.equals("search_products")) {
+                hasSearchSilent = tool.at("/parameters/properties/silent/type").asText().equals("BOOLEAN");
+            }
             if (name.equals("navigate_screen")) {
                 hasNavigation = true;
                 assertTrue(tool.at("/parameters/properties/target/enum").toString().contains("products"));
@@ -72,6 +78,7 @@ class OrderVoiceServiceTest {
         }
         assertTrue(hasConfirmation);
         assertTrue(hasNavigation);
+        assertTrue(hasSearchSilent);
         assertFalse(request.toString().contains("test-key"));
     }
 
