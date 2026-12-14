@@ -370,13 +370,14 @@ public class ErpStatementService {
             String table = "IL" + String.format("%02d", year % 100);
             Integer exists = erp.queryForObject("SELECT COUNT(*) FROM sys.tables WHERE name = ?", Integer.class, table);
             if (exists == null || exists == 0) continue;
-            out.addAll(erp.queryForList(
+            out.addAll(erp.queryForList(ErpStockQuery.withCurrentStock(
                     "SELECT l.ITEMCODE AS code, LTRIM(RTRIM(i.ITEM)) AS name, LTRIM(RTRIM(ISNULL(i.GYU,''))) AS gyu,"
-                            + " LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS danwi, ISNULL(i.JEGO,0) AS jego, l.PRICE AS price,"
+                            + " LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS danwi, COALESCE(s.quantity, 0) AS jego, l.PRICE AS price,"
                             + " MAX(l.dDATE) AS last"
-                            + " FROM " + table + " l JOIN ITEM i ON i.CODE = l.ITEMCODE"
+                            + " FROM " + table + " l JOIN [ITEM] i ON i.CODE = l.ITEMCODE"
+                            + " LEFT JOIN current_stock s ON s.ITEMCODE = i.CODE"
                             + " WHERE l.CUST = ? AND l.KIND IN (4, 13) AND l.ITEMCODE >= 100"
-                            + " GROUP BY l.ITEMCODE, i.ITEM, i.GYU, i.DANWI, i.JEGO, l.PRICE", vendorCode));
+                            + " GROUP BY l.ITEMCODE, i.ITEM, i.GYU, i.DANWI, s.quantity, l.PRICE"), vendorCode));
         }
         return out;
     }
@@ -574,9 +575,11 @@ public class ErpStatementService {
         Map<Integer, Map<String, Object>> out = new HashMap<>();
         if (codes.isEmpty()) return out;
         String marks = String.join(",", java.util.Collections.nCopies(codes.size(), "?"));
-        for (Map<String, Object> r : erp.queryForList(
-                "SELECT CODE AS code, LTRIM(RTRIM(ITEM)) AS name, LTRIM(RTRIM(ISNULL(GYU,''))) AS gyu,"
-                        + " LTRIM(RTRIM(ISNULL(DANWI,''))) AS danwi, ISNULL(JEGO,0) AS jego FROM ITEM WHERE CODE IN (" + marks + ")",
+        for (Map<String, Object> r : erp.queryForList(ErpStockQuery.withCurrentStock(
+                "SELECT i.CODE AS code, LTRIM(RTRIM(i.ITEM)) AS name, LTRIM(RTRIM(ISNULL(i.GYU,''))) AS gyu,"
+                        + " LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS danwi, COALESCE(s.quantity, 0) AS jego"
+                        + " FROM [ITEM] i LEFT JOIN current_stock s ON s.ITEMCODE = i.CODE"
+                        + " WHERE i.CODE IN (" + marks + ")"),
                 codes.toArray())) {
             out.put(((Number) r.get("code")).intValue(), r);
         }

@@ -125,14 +125,15 @@ public class ErpReceivingService {
                 + " WHEN REPLACE(i.ITEM,' ','') LIKE ? THEN 2"
                 + " ELSE 3 END";
 
-        String sql = "SELECT TOP 50 i.CODE, i.ITEM, i.GYU, ISNULL(i.JEGO,0) AS JEGO, i.PARTCODE,"
+        String sql = ErpStockQuery.withCurrentStock("SELECT TOP 50 i.CODE, i.ITEM, i.GYU, COALESCE(s.quantity, 0) AS JEGO, i.PARTCODE,"
                 + " LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS DANWI,"
                 // 경영박사 품목 조회 화면과 같은 값들이다(입고가=INPR, 출고A/B/C가=OUTA/OUTB/OUTC).
                 + " ISNULL(i.INPR,0) AS INPR, ISNULL(i.OUTA,0) AS OUTA,"
                 + " ISNULL(i.OUTB,0) AS OUTB, ISNULL(i.OUTC,0) AS OUTC,"
                 + " p.CUST AS lastVendorCode, LTRIM(RTRIM(ISNULL(g.NAME,''))) AS lastVendorName,"
                 + " p.PRICE AS lastPrice, p.dDATE AS lastDate"
-                + " FROM ITEM i"
+                + " FROM [ITEM] i"
+                + " LEFT JOIN current_stock s ON s.ITEMCODE = i.CODE"
                 // 품목마다 OUTER APPLY 로 거래원장을 훑으면 검색 한 번에 0.5초가 걸려서, 직전 매입을 한 번에 구한다.
                 + " LEFT JOIN (SELECT ITEMCODE, CUST, PRICE, dDATE, ROW_NUMBER() OVER (PARTITION BY ITEMCODE"
                 + "            ORDER BY dDATE DESC, dNO DESC, EDITNO DESC) AS rn"
@@ -142,7 +143,7 @@ public class ErpReceivingService {
                 + " WHERE i.CODE >= 100 AND (("
                 + String.join(" AND ", Collections.nCopies(tokens.length, haystack + " LIKE ?")) + ")"
                 + (code != null ? " OR i.CODE = ?" : "") + ")"
-                + " ORDER BY " + relevance + ", i.ITEM, i.GYU";
+                + " ORDER BY " + relevance + ", i.ITEM, i.GYU");
 
         List<Object> args = new ArrayList<>();
         for (String token : tokens) args.add("%" + token + "%");   // WHERE 낱말마다 LIKE
@@ -176,7 +177,7 @@ public class ErpReceivingService {
      * - 이미 넣은 발주: 최근 21일 발주 수량에서 그 뒤 입고된 수량을 뺀 만큼은 곧 들어올 재고로 본다.
      * - 발주점 = 하루 판매량 × 입고 기간 + 안전재고(95% 서비스 수준). 재고가 발주점 이하면 추천한다.
      * - 추천 수량 = 하루 판매량 × (입고 기간 + 발주 주기) + 안전재고 - (재고 + 입고 예정).
-     * JEGO 는 경영박사가 유지하는 값이라 읽기만 한다. 음수면 0 으로 보고 표시해 준다.
+     * 현재고는 재고 조회(ErpStockQuery)와 같은 기준(당해 기초이월 + 오늘까지 매입·매출·기타 전표)으로 계산한다. 음수면 0 으로 보고 표시해 준다.
      */
     public Map<String, Object> reorderSuggestions() {
         final int history = 365;
@@ -221,10 +222,14 @@ public class ErpReceivingService {
         }
 
         Map<Integer, Map<String, Object>> items = new java.util.HashMap<>();
-        for (Map<String, Object> r : erpJdbcTemplate.queryForList(
-                "SELECT CODE, LTRIM(RTRIM(ITEM)) AS ITEM, LTRIM(RTRIM(ISNULL(GYU,''))) AS GYU,"
-                        + " LTRIM(RTRIM(ISNULL(DANWI,''))) AS DANWI, ISNULL(JEGO,0) AS JEGO, ISNULL(INPR,0) AS INPR"
-                        + " FROM ITEM WHERE CODE >= 100")) {
+        for (Map<String, Object> r : erpJdbcTemplate.queryForList(ErpStockQuery.withCurrentStock("""
+                SELECT i.CODE, LTRIM(RTRIM(ISNULL(i.ITEM,''))) AS ITEM, LTRIM(RTRIM(ISNULL(i.GYU,''))) AS GYU,
+                       LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS DANWI, COALESCE(s.quantity, 0) AS JEGO,
+                       ISNULL(i.INPR,0) AS INPR
+                FROM [ITEM] i
+                LEFT JOIN current_stock s ON s.ITEMCODE = i.CODE
+                WHERE i.CODE >= 100
+                """))) {
             items.put(((Number) r.get("CODE")).intValue(), r);
         }
         Map<Integer, String> vendorNames = new java.util.HashMap<>();
@@ -904,9 +909,13 @@ public class ErpReceivingService {
     }
 
     Map<String, Object> findItem(int itemCode) {
-        List<Map<String, Object>> rows = erpJdbcTemplate.queryForList(
-                "SELECT CODE, ITEM, GYU, ISNULL(JEGO,0) AS JEGO, LTRIM(RTRIM(ISNULL(DANWI,''))) AS DANWI"
-                        + " FROM ITEM WHERE CODE = ?", itemCode);
+        List<Map<String, Object>> rows = erpJdbcTemplate.queryForList(ErpStockQuery.withCurrentStock("""
+                SELECT i.CODE, i.ITEM, i.GYU, COALESCE(s.quantity, 0) AS JEGO,
+                       LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS DANWI
+                FROM [ITEM] i
+                LEFT JOIN current_stock s ON s.ITEMCODE = i.CODE
+                WHERE i.CODE = ?
+                """), itemCode);
         if (rows.isEmpty()) {
             throw new IllegalArgumentException("ERP 에 없는 품목입니다: " + itemCode);
         }

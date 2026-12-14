@@ -117,4 +117,24 @@ class ErpReceivingServiceTest {
                 () -> service.createVoucher(request(List.of(new VoucherLine(375, 1, 100, null))), "admin"));
         assertTrue(e.getMessage().contains("읽기 전용"));
     }
+
+    @Test
+    void 품목검색과_발주추천도_재고조회와_같은_ERP_현재고_계산쿼리를_쓴다() {
+        service.stockList();
+        service.searchItems("볼밸브");
+        service.reorderSuggestions();
+
+        org.mockito.ArgumentCaptor<String> sqlCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(erp, org.mockito.Mockito.atLeastOnce()).queryForList(sqlCaptor.capture());
+        List<String> noArgQueries = sqlCaptor.getAllValues();
+        assertTrue(noArgQueries.stream().anyMatch(sql ->
+                sql.contains("ORDER BY ITEM, GYU") && sql.contains("current_stock") && sql.contains("COALESCE(s.quantity, 0) AS JEGO")));
+        assertTrue(noArgQueries.stream().anyMatch(sql ->
+                !sql.contains("ORDER BY ITEM, GYU") && sql.contains("current_stock") && sql.contains("COALESCE(s.quantity, 0) AS JEGO")));
+
+        org.mockito.ArgumentCaptor<String> searchCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(erp, org.mockito.Mockito.atLeastOnce()).queryForList(searchCaptor.capture(), any(Object[].class));
+        assertTrue(searchCaptor.getAllValues().stream().anyMatch(sql ->
+                sql.contains("TOP 50") && sql.contains("current_stock") && sql.contains("COALESCE(s.quantity, 0) AS JEGO")));
+    }
 }
