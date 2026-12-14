@@ -360,6 +360,29 @@ public class ErpReceivingService {
         return sorted.get(sorted.size() / 2);
     }
 
+    /** 구매처마다 마지막으로 매입한 단가. 재고는 품목 단위이므로 별도로 조회한다. */
+    public List<Map<String, Object>> stockSuppliers() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        List<String> sources = new ArrayList<>();
+        for (String table : erpJdbcTemplate.queryForList(
+                "SELECT name FROM sys.tables WHERE name LIKE 'IL[0-9][0-9]'", String.class)) {
+            if (!table.matches("(?i)IL[0-9]{2}") || Integer.parseInt(table.substring(2)) > today.getYear() % 100) continue;
+            sources.add("SELECT CUST, ITEMCODE, PRICE, dDATE, AUTOKEY FROM [" + table
+                    + "] WHERE KIND=4 AND EA>0 AND ITEMCODE>=100 AND CUST IS NOT NULL");
+        }
+        if (sources.isEmpty()) return List.of();
+        return erpJdbcTemplate.queryForList("""
+                WITH purchases AS (%s), ranked AS (
+                    SELECT *, ROW_NUMBER() OVER (PARTITION BY CUST, ITEMCODE ORDER BY dDATE DESC, AUTOKEY DESC) AS rn
+                    FROM purchases WHERE dDATE <= ?
+                )
+                SELECT r.CUST AS vendorCode, LTRIM(RTRIM(g.NAME)) AS vendorName,
+                       r.ITEMCODE AS itemCode, r.PRICE AS price, r.dDATE AS purchased
+                FROM ranked r LEFT JOIN GURAE g ON g.CODE=r.CUST WHERE r.rn=1
+                ORDER BY g.NAME, r.CUST
+                """.formatted(String.join(" UNION ALL ", sources)), today.format(ERP_DATE));
+    }
+
     /** 재고 조회용 전체 품목. 검색 없이 처음부터 다 보여 주고 거르는 것은 화면에서 한다(약 5천 건). */
     public List<Map<String, Object>> stockList() {
         return erpJdbcTemplate.queryForList(ErpStockQuery.withCurrentStock("""
@@ -416,7 +439,7 @@ public class ErpReceivingService {
     }
 
     private List<Map<String, Object>> erpHistoryExact(String from, String to, String q, int kind) {
-        if (kind != ErpReceivingWriter.KIND_PURCHASE && kind != ErpReceivingWriter.KIND_ORDER) {
+        if (kind != 3 && kind != ErpReceivingWriter.KIND_PURCHASE && kind != ErpReceivingWriter.KIND_ORDER) {
             throw new IllegalArgumentException("조회할 수 없는 전표 종류입니다.");
         }
         LocalDate fromDate = from == null || from.isBlank() ? LocalDate.now().withDayOfMonth(1) : LocalDate.parse(from);
@@ -443,7 +466,7 @@ public class ErpReceivingService {
                             + " AND (ix.ITEM LIKE ? OR ix.GYU LIKE ?)))";
             String sql = "SELECT l.dDATE AS erpDate, l.dNO AS voucherNo, l.CUST AS vendorCode,"
                             + " LTRIM(RTRIM(ISNULL(g.NAME,''))) AS vendorName, COUNT(*) AS lineCount,"
-                            + " SUM(l.GUM) AS totalAmount, SUM(ISNULL(l.VAT,0)) AS totalVat,"
+                            + " SUM(CASE WHEN l.GUM < 0 THEN -l.GUM ELSE 0 END) AS returnsAmount, SUM(ISNULL(l.GUM,0)) AS totalAmount, SUM(ISNULL(l.VAT,0)) AS totalVat,"
                             + " LTRIM(RTRIM(ISNULL(MIN(i.ITEM),''))) AS firstItem, MIN(ISNULL(l.BIGO2,'')) AS tag"
                             + " FROM " + table + " l"
                             + " LEFT JOIN GURAE g ON g.CODE=l.CUST LEFT JOIN ITEM i ON i.CODE=l.ITEMCODE"
@@ -463,6 +486,11 @@ public class ErpReceivingService {
             result.addAll(erpJdbcTemplate.queryForList(sql, args.toArray()));
         }
 
+        if (kind == 3) {
+            result.forEach(row -> row.remove("tag"));
+            result.sort((a, b) -> b.get("erpDate").toString().compareTo(a.get("erpDate").toString()));
+            return result;
+        }
         // 우리 화면에서 만든 살아 있는 전표만 취소 버튼을 허용한다.
         Map<String, ErpReceiptLog> local = new LinkedHashMap<>();
         for (ErpReceiptLog logRow : receiptLogRepository.findByErpDateBetweenOrderByCreatedAtDesc(
@@ -487,17 +515,117 @@ public class ErpReceivingService {
         return result;
     }
 
+    public record SaleChange(long lineId, Long ea, Long price, String remark) {}
+    public record SaleEdit(String date, int voucherNo, int vendorCode, String version, List<SaleChange> changes) {}
+
+    private String saleReadOnly(LocalDate date) {
+        if (!writeEnabled) return "ERP 기록이 꺼져 있습니다.";
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        if (date.isBefore(today.minusDays(dateWindowDays)) || date.isAfter(today.plusDays(dateWindowDays))) {
+            return "수정 기간 밖의 전표입니다. 오늘 기준 " + dateWindowDays + "일 이내만 수정할 수 있습니다.";
+        }
+        return "";
+    }
+
+    private List<Map<String,Object>> saleLines(String table, String date, int no, int customer, boolean lock) {
+        String sql = """
+                SELECT l.AUTOKEY AS lineId, l.EDITNO AS editNo, l.ITEMCODE AS itemCode,
+                       RTRIM(i.ITEM) AS itemName, RTRIM(i.GYU) AS gyu, RTRIM(i.DANWI) AS danwi,
+                       l.EA AS ea, l.PRICE AS price, ISNULL(l.GUM,0) AS gum, ISNULL(l.VAT,0) AS vat,
+                       RTRIM(ISNULL(l.BIGO,'')) AS remark, RTRIM(ISNULL(l.BIGO3,'')) AS memo,
+                       CASE WHEN l.BIGO2 LIKE 'KIOSK-%%' OR l.ORDERCODE IS NOT NULL THEN '연결 주문'
+                            WHEN l.ITEMCODE >= 100 AND l.EA <> 0 AND l.EA = FLOOR(l.EA)
+                              AND l.PRICE >= 0 AND l.PRICE = FLOOR(l.PRICE)
+                              AND l.GUM = l.EA * l.PRICE AND ISNULL(l.EA2,0) = 0
+                              AND ISNULL(l.VAT,0) IN (0,ROUND(l.GUM / 10.0,0,1)) THEN ''
+                            ELSE '별도 금액·수량' END AS amountLock
+                FROM %s l %s LEFT JOIN ITEM i ON i.CODE=l.ITEMCODE
+                WHERE l.KIND=3 AND l.dDATE=? AND l.dNO=? AND l.CUST=?
+                ORDER BY l.EDITNO, l.AUTOKEY
+                """.formatted(table, lock ? "WITH (UPDLOCK,HOLDLOCK)" : "");
+        return erpJdbcTemplate.queryForList(sql, date, no, customer);
+    }
+
+    private String saleVersion(List<Map<String,Object>> lines) {
+        try {
+            var hash = java.security.MessageDigest.getInstance("SHA-256");
+            for (var line : lines) {
+                for (Object value : line.values()) {
+                    String text = String.valueOf(value);
+                    hash.update((text.length() + ":" + text).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                }
+            }
+            return java.util.HexFormat.of().formatHex(hash.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @org.springframework.transaction.annotation.Transactional("erpTransactionManager")
+    public Map<String,Object> editSale(SaleEdit edit, String actor) {
+        if (edit.date() == null || !edit.date().matches("[0-9]{2}\\.[0-9]{2}\\.[0-9]{2}")
+                || edit.changes() == null || edit.changes().isEmpty()) {
+            throw new IllegalArgumentException("수정할 전표와 변경 내용을 확인해 주세요.");
+        }
+        LocalDate date = LocalDate.parse("20" + edit.date().replace('.', '-'));
+        String reason = saleReadOnly(date);
+        if (!reason.isEmpty()) throw new IllegalStateException(reason);
+        String table = ilTableFor(date);
+        var current = saleLines(table, edit.date(), edit.voucherNo(), edit.vendorCode(), true);
+        if (!saleVersion(current).equals(edit.version())) {
+            throw new IllegalStateException("다른 곳에서 전표가 변경되었습니다. 닫고 다시 열어 확인해 주세요.");
+        }
+        Map<Long, Map<String,Object>> byId = new LinkedHashMap<>();
+        current.forEach(line -> byId.put(((Number) line.get("lineId")).longValue(), line));
+        for (SaleChange change : edit.changes()) {
+            var old = byId.remove(change.lineId());
+            if (old == null || change.remark() == null || change.remark().length() > 255) {
+                throw new IllegalArgumentException("수정할 행 또는 적요를 확인해 주세요.");
+            }
+            boolean financial = change.ea() != null || change.price() != null;
+            List<Object> args = new ArrayList<>();
+            String set = "BIGO=?";
+            args.add(change.remark());
+            if (financial) {
+                if (!"".equals(old.get("amountLock")) || change.ea() == null || change.price() == null
+                        || change.ea() == 0 || change.ea() < -999999 || change.ea() > 999999
+                        || change.price() < 0 || change.price() > 2147483647L) {
+                    throw new IllegalArgumentException("수량·단가를 수정할 수 없는 행이거나 범위를 벗어났습니다.");
+                }
+                long gum = change.ea() * change.price();
+                long vat = ((Number) old.get("vat")).longValue() == 0 ? 0 : gum / 10;
+                set += ", EA=?, PRICE=?, GUM=?, VAT=?";
+                Collections.addAll(args, change.ea(), change.price(), gum, vat);
+                long delta = ((Number) old.get("ea")).longValue() - change.ea();
+                if (delta != 0 && "JEGO".equalsIgnoreCase(writer.stockMode())) {
+                    if (erpJdbcTemplate.update("UPDATE ITEM SET JEGO=ISNULL(JEGO,0)+? WHERE CODE=?",
+                            delta, old.get("itemCode")) != 1) throw new IllegalStateException("재고 반영 실패");
+                }
+            }
+            Collections.addAll(args, change.lineId(), edit.date(), edit.voucherNo(), edit.vendorCode());
+            int updated = erpJdbcTemplate.update("UPDATE " + table + " SET " + set
+                    + " WHERE AUTOKEY=? AND KIND=3 AND dDATE=? AND dNO=? AND CUST=?", args.toArray());
+            if (updated != 1) throw new IllegalStateException("매출 전표 수정 실패");
+            log.info("ERP 매출 수정 actor={} date={} no={} line={} ea={}→{} price={}→{}",
+                    actor, edit.date(), edit.voucherNo(), change.lineId(), old.get("ea"), change.ea(),
+                    old.get("price"), change.price());
+        }
+        return erpHistoryDetail(edit.date(), edit.voucherNo(), edit.vendorCode(), 3);
+    }
+
     public Map<String, Object> erpHistoryDetail(String date, int voucherNo, int vendorCode, int kind) {
-        if (kind != ErpReceivingWriter.KIND_PURCHASE && kind != ErpReceivingWriter.KIND_ORDER) {
+        if (kind != 3 && kind != ErpReceivingWriter.KIND_PURCHASE && kind != ErpReceivingWriter.KIND_ORDER) {
             throw new IllegalArgumentException("조회할 수 없는 전표 종류입니다.");
         }
         LocalDate parsed = LocalDate.parse("20" + date.replace('.', '-'));
         String table = ilTableFor(parsed);
-        List<Map<String, Object>> lines = erpJdbcTemplate.queryForList(
+        List<Map<String, Object>> lines = kind == 3
+                ? saleLines(table, date, voucherNo, vendorCode, false)
+                : erpJdbcTemplate.queryForList(
                 "SELECT l.EDITNO AS editNo,l.ITEMCODE AS itemCode,LTRIM(RTRIM(ISNULL(i.ITEM,''))) AS itemName,"
                         + " LTRIM(RTRIM(ISNULL(i.GYU,''))) AS gyu,LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS danwi,"
-                        + " l.EA AS ea,l.PRICE AS price,l.GUM AS gum,ISNULL(l.VAT,0) AS vat,"
-                        + " LTRIM(RTRIM(ISNULL(l.BIGO,''))) AS remark"
+                        + " l.EA AS ea,l.PRICE AS price,ISNULL(l.GUM,0) AS gum,ISNULL(l.VAT,0) AS vat,"
+                        + " LTRIM(RTRIM(ISNULL(l.BIGO,''))) AS remark, LTRIM(RTRIM(ISNULL(l.BIGO3,''))) AS memo"
                         + " FROM " + table + " l LEFT JOIN ITEM i ON i.CODE=l.ITEMCODE"
                         + " WHERE l.KIND=? AND l.dDATE=? AND l.dNO=? AND l.CUST=? ORDER BY l.EDITNO",
                 kind, date, voucherNo, vendorCode);
@@ -526,6 +654,10 @@ public class ErpReceivingService {
         detail.put("erpDate", date); detail.put("ilTable", table); detail.put("voucherNo", voucherNo);
         detail.put("vendorCode", vendorCode); detail.put("vendorName", vendorName);
         detail.put("status", "CREATED"); detail.put("totalAmount", amount); detail.put("totalVat", vat);
+        if (kind == 3) {
+            detail.put("readOnlyReason", saleReadOnly(parsed));
+            detail.put("version", saleVersion(lines));
+        }
         detail.put("lines", lines);
         return detail;
     }

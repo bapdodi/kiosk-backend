@@ -45,6 +45,11 @@ public class ErpReceivingController {
         return handle(erpReceivingService::company);
     }
 
+    @GetMapping("/stock/suppliers")
+    public ResponseEntity<?> stockSuppliers() {
+        return handle(erpReceivingService::stockSuppliers);
+    }
+
     @GetMapping("/stock")
     public ResponseEntity<?> stock() {
         return handle(erpReceivingService::stockList);
@@ -77,6 +82,11 @@ public class ErpReceivingController {
             @RequestParam(value = "q", required = false) String q,
             @RequestParam(value = "kind", defaultValue = "4") int kind) {
         return handle(() -> erpReceivingService.erpHistory(from, to, q, kind));
+    }
+
+    @PostMapping("/sales/edit")
+    public ResponseEntity<?> editSale(@RequestBody ErpReceivingService.SaleEdit edit, Authentication auth) {
+        return handle(() -> erpReceivingService.editSale(edit, actor(auth)));
     }
 
     @GetMapping("/history/detail")

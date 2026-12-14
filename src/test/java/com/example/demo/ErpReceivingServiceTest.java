@@ -59,6 +59,50 @@ class ErpReceivingServiceTest {
     }
 
     @Test
+    void editsSaleOnlyForMatchingVersionAndRecalculatesVat() {
+        String date = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("yy.MM.dd"));
+        Map<String,Object> line = Map.of("lineId", 61L, "itemCode", 375, "ea", 2, "price", 100,
+                "gum", 200, "vat", 20, "amountLock", "", "remark", "");
+        when(erp.queryForList(anyString(), eq(date), eq(2), eq(100))).thenReturn(List.of(line));
+        when(erp.update(anyString(), any(Object[].class))).thenReturn(1);
+        var changes = List.of(new ErpReceivingService.SaleChange(61, 3L, 151L, "예약"));
+        var stale = new ErpReceivingService.SaleEdit(date, 2, 100, "stale", changes);
+        assertThrows(IllegalStateException.class, () -> service.editSale(stale, "admin"));
+        verify(erp, never()).update(anyString(), any(Object[].class));
+
+        String version = (String) service.erpHistoryDetail(date, 2, 100, 3).get("version");
+        var edit = new ErpReceivingService.SaleEdit(date, 2, 100, version, changes);
+        service.editSale(edit, "admin");
+        verify(erp).update(anyString(), eq("예약"), eq(3L), eq(151L), eq(453L), eq(45L),
+                eq(61L), eq(date), eq(2), eq(100));
+        ReflectionTestUtils.setField(service, "writeEnabled", false);
+        assertThrows(IllegalStateException.class, () -> service.editSale(edit, "admin"));
+    }
+
+    @Test
+    void salesDetailIncludesReturnsAndVat() {
+        when(erp.queryForList(anyString(), eq("26.12.15"), eq(2), eq(100)))
+                .thenReturn(List.of(Map.of("gum", 174000, "vat", 17400),
+                        Map.of("gum", -10000, "vat", -1000)));
+        var detail = service.erpHistoryDetail("26.12.15", 2, 100, 3);
+        assertEquals(164000L, detail.get("totalAmount"));
+        assertEquals(16400L, detail.get("totalVat"));
+        assertEquals(2, ((List<?>) detail.get("lines")).size());
+    }
+
+    @Test
+    void salesHistoryDoesNotLinkReceiptCancellation() {
+        var row = new java.util.HashMap<String, Object>(Map.of("erpDate", "26.12.15", "tag", "internal"));
+        when(erp.queryForList(anyString(), any(Object[].class)))
+                .thenReturn(new java.util.ArrayList<>(List.of(row)));
+        var rows = service.erpHistory("2026-12-15", "2026-12-15", "", 3);
+        assertEquals(1, rows.size());
+        assertTrue(!rows.get(0).containsKey("tag") && !rows.get(0).containsKey("localLogId"));
+        org.mockito.Mockito.verifyNoInteractions(repository);
+    }
+
+    @Test
     void 미리보기는_공급가와_부가세와_라인번호를_계산한다() {
         Map<String, Object> preview = service.preview(request(List.of(
                 new VoucherLine(375, 10, 3600, null),
