@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.example.demo.service.ErpReceivingService;
 import com.example.demo.service.ErpStatementService;
+import com.example.demo.service.ItemSupplierService;
 import com.example.demo.service.ErpReceivingService.VoucherRequest;
 
 import lombok.RequiredArgsConstructor;
@@ -34,6 +35,7 @@ public class ErpReceivingController {
 
     private final ErpReceivingService erpReceivingService;
     private final ErpStatementService erpStatementService;
+    private final ItemSupplierService itemSupplierService;
 
     @GetMapping("/status")
     public ResponseEntity<?> status() {
@@ -47,7 +49,23 @@ public class ErpReceivingController {
 
     @GetMapping("/stock/suppliers")
     public ResponseEntity<?> stockSuppliers() {
-        return handle(erpReceivingService::stockSuppliers);
+        return handle(() -> {
+            var rows = new java.util.ArrayList<>(erpReceivingService.stockSuppliers());
+            rows.addAll(itemSupplierService.rows());
+            return rows;
+        });
+    }
+
+    /** 매입 이력이 없는 품목을 구매처에 묶는다. vendorCode 가 없으면 지정 해제. */
+    @PostMapping("/stock/suppliers/assign")
+    public ResponseEntity<?> assignSupplier(@RequestBody Map<String, Object> body) {
+        return handle(() -> {
+            Object vendor = body.get("vendorCode");
+            Object items = body.get("itemCodes");
+            if (!(items instanceof java.util.List<?> list)) throw new IllegalArgumentException("품목을 선택해 주세요.");
+            var codes = list.stream().map(v -> ((Number) v).intValue()).toList();
+            return Map.of("count", itemSupplierService.assign(vendor == null ? null : ((Number) vendor).intValue(), codes));
+        });
     }
 
     @GetMapping("/stock")
