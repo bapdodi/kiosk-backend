@@ -25,20 +25,21 @@ class ItemSupplierServiceTest {
 
     @Test
     void rejectsUnknownVendorWithoutSaving() {
-        assertThrows(IllegalArgumentException.class, () -> service.assign(999, List.of(100)));
+        assertThrows(IllegalArgumentException.class, () -> service.assign(999, List.of(100), true));
         verify(repository, never()).saveAll(any());
         verify(erp).query(anyString(), any(RowCallbackHandler.class), any(Object[].class));
     }
 
     @Test
-    void rejectsEmptyAndNonItemCodes() {
-        assertThrows(IllegalArgumentException.class, () -> service.assign(1, List.of()));
-        assertThrows(IllegalArgumentException.class, () -> service.assign(1, List.of(5)));
+    void rejectsMissingVendorEmptyAndNonItemCodes() {
+        assertThrows(IllegalArgumentException.class, () -> service.assign(null, List.of(100), true));
+        assertThrows(IllegalArgumentException.class, () -> service.assign(1, List.of(), true));
+        assertThrows(IllegalArgumentException.class, () -> service.assign(1, List.of(5), true));
     }
 
     @Test
-    void nullVendorUnassigns() {
-        assertEquals(2, service.assign(null, List.of(100, 100, 200)));
-        verify(repository).deleteAllById(List.of(100, 200));
+    void removeOnlyDeletesThatVendorsRows() {
+        assertEquals(2, service.assign(7, List.of(100, 100, 200), false));
+        verify(repository).deleteByVendorCodeAndItemCodeIn(7, List.of(100, 200));
     }
 }

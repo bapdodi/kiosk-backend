@@ -56,7 +56,7 @@ public class ErpReceivingController {
         });
     }
 
-    /** 매입 이력이 없는 품목을 구매처에 묶는다. vendorCode 가 없으면 지정 해제. */
+    /** 품목을 구매처에 넣거나(assigned 기본 true) 뺀다. 한 품목을 여러 구매처에 넣을 수 있다. */
     @PostMapping("/stock/suppliers/assign")
     public ResponseEntity<?> assignSupplier(@RequestBody Map<String, Object> body) {
         return handle(() -> {
@@ -64,7 +64,8 @@ public class ErpReceivingController {
             Object items = body.get("itemCodes");
             if (!(items instanceof java.util.List<?> list)) throw new IllegalArgumentException("품목을 선택해 주세요.");
             var codes = list.stream().map(v -> ((Number) v).intValue()).toList();
-            return Map.of("count", itemSupplierService.assign(vendor == null ? null : ((Number) vendor).intValue(), codes));
+            boolean assigned = !Boolean.FALSE.equals(body.get("assigned"));
+            return Map.of("count", itemSupplierService.assign(vendor == null ? null : ((Number) vendor).intValue(), codes, assigned));
         });
     }
 

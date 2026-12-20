@@ -46,29 +46,33 @@ public class ItemSupplierService {
         return rows;
     }
 
-    /** vendorCode 가 null 이면 지정을 해제한다. 지정한(해제한) 품목 수를 돌려준다. */
+    /** 품목들을 구매처에 넣거나(assigned=true) 뺀다. 이미 그 상태인 품목은 그대로 둔다. 처리한 품목 수를 돌려준다. */
     @Transactional
-    public int assign(Integer vendorCode, List<Integer> itemCodes) {
+    public int assign(Integer vendorCode, List<Integer> itemCodes, boolean assigned) {
+        if (vendorCode == null) throw new IllegalArgumentException("구매처를 선택해 주세요.");
         if (itemCodes == null || itemCodes.isEmpty()) throw new IllegalArgumentException("품목을 선택해 주세요.");
         if (itemCodes.size() > MAX_ITEMS) throw new IllegalArgumentException("한 번에 " + MAX_ITEMS + "개까지 지정할 수 있습니다.");
         List<Integer> codes = itemCodes.stream().filter(c -> c != null && c >= 100).distinct().toList();
         if (codes.isEmpty()) throw new IllegalArgumentException("올바른 품목이 없습니다.");
-        if (vendorCode == null) {
-            repository.deleteAllById(codes);
+        if (!assigned) {
+            repository.deleteByVendorCodeAndItemCodeIn(vendorCode, codes);
             return codes.size();
         }
         if (vendorNames(List.of(vendorCode)).isEmpty()) throw new IllegalArgumentException("없는 구매처입니다: " + vendorCode);
+        java.util.Set<Integer> existing = new java.util.HashSet<>();
+        repository.findByVendorCodeAndItemCodeIn(vendorCode, codes).forEach(a -> existing.add(a.getItemCode()));
         LocalDateTime now = LocalDateTime.now();
-        List<ItemSupplier> saved = new ArrayList<>();
+        List<ItemSupplier> added = new ArrayList<>();
         for (Integer code : codes) {
-            ItemSupplier a = repository.findById(code).orElseGet(ItemSupplier::new);
+            if (existing.contains(code)) continue;
+            ItemSupplier a = new ItemSupplier();
             a.setItemCode(code);
             a.setVendorCode(vendorCode);
             a.setUpdatedAt(now);
-            saved.add(a);
+            added.add(a);
         }
-        repository.saveAll(saved);
-        return saved.size();
+        repository.saveAll(added);
+        return codes.size();
     }
 
     private Map<Integer, String> vendorNames(List<Integer> codes) {
