@@ -66,24 +66,6 @@ public class OrderController {
                 .orElse(ResponseEntity.notFound().build());
     }
 
-    @PutMapping("/admin/{id}/payment")
-    public ResponseEntity<Order> recordCardPayment(
-            @PathVariable("id") Long id,
-            @RequestBody OrderService.CardPaymentRequest request) {
-        return orderService.recordCardPayment(id, request)
-                .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
-    }
-
-    @PutMapping("/admin/{id}/payment/cancel")
-    public ResponseEntity<Order> cancelCardPayment(
-            @PathVariable("id") Long id,
-            @RequestBody(required = false) OrderService.CardPaymentCancelRequest request) {
-        return orderService.cancelCardPayment(id, request)
-                .map(ResponseEntity::ok)
-                .orElse(ResponseEntity.notFound().build());
-    }
-
     @DeleteMapping("/admin/{id}")
     public ResponseEntity<Void> deleteOrder(@PathVariable("id") Long id) {
         if (orderService.deleteOrder(id)) {

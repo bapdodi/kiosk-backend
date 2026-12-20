@@ -101,18 +101,6 @@ public class OrderService {
         order.setStampRewardEarned(false);
         order.setStampRewardRedeemed(false);
         order.setStatus("pending");
-        order.setPaymentStatus("UNPAID");
-        order.setPaymentMethod(null);
-        order.setPaidAmount(null);
-        order.setCardApprovalNo(null);
-        order.setCardApprovalDate(null);
-        order.setCardIssuerName(null);
-        order.setCardMaskedNo(null);
-        order.setCardInstallment(null);
-        order.setCardTid(null);
-        order.setCardTranSeq(null);
-        order.setPaidAt(null);
-        order.setPaymentCancelledAt(null);
         for (OrderItem item : order.getItems()) {
             if (item.getQuantity() != null && item.getQuantity() < 1) {
                 throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "수량은 1개 이상이어야 합니다.");
@@ -204,98 +192,5 @@ public class OrderService {
                     return true;
                 })
                 .orElse(false);
-    }
-
-    public record CardPaymentRequest(
-            Integer paidAmount,
-            String approvalNo,
-            String approvalDate,
-            String issuerName,
-            String maskedCardNo,
-            String installment,
-            String tid,
-            String tranSeq,
-            Boolean completeOrder
-    ) {}
-
-    public record CardPaymentCancelRequest(
-            String approvalNo,
-            String approvalDate,
-            String tranSeq
-    ) {}
-
-    /**
-     * 관리자 주문내역관리에서 이지체크 단말기 카드 승인이 완료된 주문을 기록한다.
-     * completeOrder 가 true 이면 주문 상태도 함께 completed 로 전환해 ERP 전송을 예약한다.
-     */
-    @Transactional
-    public Optional<Order> recordCardPayment(Long id, CardPaymentRequest req) {
-        return orderRepository.findById(id)
-                .map(order -> {
-                    if ("cancelled".equals(order.getStatus())) {
-                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "취소된 주문에는 결제할 수 없습니다.");
-                    }
-                    if ("PAID".equals(order.getPaymentStatus())) {
-                        throw new ResponseStatusException(HttpStatus.CONFLICT, "이미 카드 결제가 완료된 주문입니다.");
-                    }
-                    if (req == null || req.approvalNo() == null || req.approvalNo().isBlank()) {
-                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "카드 승인번호가 필요합니다.");
-                    }
-                    int amount = req.paidAmount() != null ? req.paidAmount()
-                            : (order.getTotalAmount() != null ? order.getTotalAmount() : 0);
-                    if (amount <= 0) {
-                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "결제 금액이 0원 이하입니다.");
-                    }
-
-                    order.setPaymentStatus("PAID");
-                    order.setPaymentMethod("CARD");
-                    order.setPaidAmount(amount);
-                    order.setCardApprovalNo(req.approvalNo().trim());
-                    order.setCardApprovalDate(trimToNull(req.approvalDate()));
-                    order.setCardIssuerName(trimToNull(req.issuerName()));
-                    order.setCardMaskedNo(trimToNull(req.maskedCardNo()));
-                    order.setCardInstallment(trimToNull(req.installment()));
-                    order.setCardTid(trimToNull(req.tid()));
-                    order.setCardTranSeq(trimToNull(req.tranSeq()));
-                    order.setPaidAt(LocalDateTime.now());
-                    order.setPaymentCancelledAt(null);
-
-                    boolean becameCompleted = Boolean.TRUE.equals(req.completeOrder())
-                            && !"completed".equals(order.getStatus());
-                    if (becameCompleted) {
-                        order.setStatus("completed");
-                    }
-
-                    Order saved = orderRepository.save(order);
-                    if (becameCompleted && !erpOrderOutboxRepository.existsById(id)) {
-                        erpOrderOutboxRepository.save(new ErpOrderOutbox(id));
-                    }
-                    return saved;
-                });
-    }
-
-    /**
-     * 이지체크 단말기에서 카드 결제 취소가 완료된 뒤 주문의 결제 상태를 CANCELLED 로 갱신한다.
-     */
-    @Transactional
-    public Optional<Order> cancelCardPayment(Long id, CardPaymentCancelRequest req) {
-        return orderRepository.findById(id)
-                .map(order -> {
-                    if (!"PAID".equals(order.getPaymentStatus())) {
-                        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "결제 완료 상태의 주문만 취소할 수 있습니다.");
-                    }
-                    order.setPaymentStatus("CANCELLED");
-                    order.setPaymentCancelledAt(LocalDateTime.now());
-                    if (req != null && req.tranSeq() != null && !req.tranSeq().isBlank()) {
-                        order.setCardTranSeq(req.tranSeq().trim());
-                    }
-                    return orderRepository.save(order);
-                });
-    }
-
-    private static String trimToNull(String value) {
-        if (value == null) return null;
-        String trimmed = value.trim();
-        return trimmed.isEmpty() ? null : trimmed;
     }
 }

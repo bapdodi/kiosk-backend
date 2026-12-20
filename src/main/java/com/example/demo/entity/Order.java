@@ -58,39 +58,4 @@ public class Order {
     private LocalDateTime timestamp;
 
     private String status; // pending, completed, cancelled
-
-    // 카드 선결제 정보 (관리자 주문내역관리에서 이지체크 단말기 승인 시 기록)
-    @Column(nullable = false, length = 20)
-    @Builder.Default
-    private String paymentStatus = "UNPAID"; // UNPAID, PAID, CANCELLED
-
-    @Column(length = 20)
-    private String paymentMethod; // CARD
-
-    private Integer paidAmount;
-
-    @Column(length = 32)
-    private String cardApprovalNo;
-
-    @Column(length = 32)
-    private String cardApprovalDate;
-
-    @Column(length = 64)
-    private String cardIssuerName;
-
-    @Column(length = 32)
-    private String cardMaskedNo;
-
-    @Column(length = 8)
-    private String cardInstallment;
-
-    @Column(length = 32)
-    private String cardTid;
-
-    @Column(length = 64)
-    private String cardTranSeq;
-
-    private LocalDateTime paidAt;
-
-    private LocalDateTime paymentCancelledAt;
 }
