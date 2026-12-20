@@ -1,0 +1,14 @@
+-- 주문별 이지체크(KICC) 카드 선결제 상태 및 승인 정보
+ALTER TABLE orders
+    ADD COLUMN IF NOT EXISTS payment_status VARCHAR(20) NOT NULL DEFAULT 'UNPAID',
+    ADD COLUMN IF NOT EXISTS payment_method VARCHAR(20),
+    ADD COLUMN IF NOT EXISTS paid_amount INTEGER,
+    ADD COLUMN IF NOT EXISTS card_approval_no VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS card_approval_date VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS card_issuer_name VARCHAR(64),
+    ADD COLUMN IF NOT EXISTS card_masked_no VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS card_installment VARCHAR(8),
+    ADD COLUMN IF NOT EXISTS card_tid VARCHAR(32),
+    ADD COLUMN IF NOT EXISTS card_tran_seq VARCHAR(64),
+    ADD COLUMN IF NOT EXISTS paid_at TIMESTAMP,
+    ADD COLUMN IF NOT EXISTS payment_cancelled_at TIMESTAMP;
