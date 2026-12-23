@@ -67,12 +67,12 @@ class ErpReceivingServiceTest {
         when(erp.queryForList(anyString(), eq(date), eq(2), eq(100))).thenReturn(List.of(line));
         when(erp.update(anyString(), any(Object[].class))).thenReturn(1);
         var changes = List.of(new ErpReceivingService.SaleChange(61, 3L, 151L, "예약"));
-        var stale = new ErpReceivingService.SaleEdit(date, 2, 100, "stale", changes);
+        var stale = new ErpReceivingService.SaleEdit(date, 2, 100, "stale", changes, null, null);
         assertThrows(IllegalStateException.class, () -> service.editSale(stale, "admin"));
         verify(erp, never()).update(anyString(), any(Object[].class));
 
         String version = (String) service.erpHistoryDetail(date, 2, 100, 3).get("version");
-        var edit = new ErpReceivingService.SaleEdit(date, 2, 100, version, changes);
+        var edit = new ErpReceivingService.SaleEdit(date, 2, 100, version, changes, null, null);
         service.editSale(edit, "admin");
         verify(erp).update(anyString(), eq("예약"), eq(3L), eq(151L), eq(453L), eq(45L),
                 eq(61L), eq(date), eq(2), eq(100));

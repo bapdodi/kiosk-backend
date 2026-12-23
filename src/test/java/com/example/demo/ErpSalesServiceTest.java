@@ -1,0 +1,86 @@
+package com.example.demo;
+
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.contains;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.format.DateTimeFormatter;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.util.ReflectionTestUtils;
+
+import com.example.demo.repository.ErpReceiptLogRepository;
+import com.example.demo.service.ErpReceivingService;
+import com.example.demo.service.ErpReceivingService.VoucherLine;
+import com.example.demo.service.ErpReceivingWriter;
+import com.example.demo.service.ErpSalesService;
+
+/** 매출 전표·입금 쓰기의 막는 규칙. 실제 SQL 은 일회용 ERP 복사본에서 따로 확인한다. */
+class ErpSalesServiceTest {
+
+    private static final LocalDate TODAY = LocalDate.now(ZoneId.of("Asia/Seoul"));
+
+    private final JdbcTemplate erp = mock(JdbcTemplate.class);
+    private final ErpReceivingWriter writer = mock(ErpReceivingWriter.class);
+    private final ErpReceivingService receiving =
+            new ErpReceivingService(erp, mock(ErpReceiptLogRepository.class), writer);
+    private final ErpSalesService service = new ErpSalesService(erp, receiving, writer);
+
+    @BeforeEach
+    void setUp() {
+        ReflectionTestUtils.setField(receiving, "writeEnabled", true);
+        ReflectionTestUtils.setField(receiving, "dateWindowDays", 7);
+        when(erp.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(1);
+        when(erp.queryForList(anyString(), any(Object[].class))).thenReturn(List.of(Map.of("CODE", 375, "ITEM", "볼밸브")));
+    }
+
+    private ErpSalesService.SaleRequest sale(LocalDate date, String payment, VoucherLine... lines) {
+        return new ErpSalesService.SaleRequest("request-1", date.toString(), 60, true, payment, List.of(lines));
+    }
+
+    @Test
+    void refusesOldDatesUnknownPaymentAndZeroQuantity() {
+        VoucherLine ok = new VoucherLine(375, 1, 1000, "");
+        assertThrows(IllegalStateException.class, () -> service.createSale(sale(TODAY.minusDays(30), "CREDIT", ok), "admin"));
+        assertThrows(IllegalArgumentException.class, () -> service.createSale(sale(TODAY, "BITCOIN", ok), "admin"));
+        assertThrows(IllegalArgumentException.class,
+                () -> service.createSale(sale(TODAY, "CREDIT", new VoucherLine(375, 0, 1000, "")), "admin"));
+        ReflectionTestUtils.setField(receiving, "writeEnabled", false);
+        assertThrows(IllegalStateException.class, () -> service.createSale(sale(TODAY, "CREDIT", ok), "admin"));
+        verify(erp, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void refusesReceiptWithoutAmountOrMethod() {
+        assertThrows(IllegalArgumentException.class, () -> service.createReceipt(new ErpSalesService.ReceiptRequest(
+                "request-1", TODAY.toString(), 60, null, "CASH", 0L, ""), "admin"));
+        assertThrows(IllegalArgumentException.class, () -> service.createReceipt(new ErpSalesService.ReceiptRequest(
+                "request-1", TODAY.toString(), 60, null, null, 1000L, ""), "admin"));
+        verify(erp, never()).update(anyString(), any(Object[].class));
+    }
+
+    @Test
+    void refusesCancelOfKioskOrderVoucher() {
+        String day = TODAY.format(DateTimeFormatter.ofPattern("yy.MM.dd"));
+        List<Map<String, Object>> lines = List.of(Map.of("lineId", 1L, "gum", 100, "vat", 10, "amountLock", "연결 주문"));
+        when(erp.queryForList(contains("KIND=3"), eq(day), eq(2), eq(60))).thenReturn(lines);
+        when(erp.queryForList(contains("KIND IN (5,11)"), eq(day), eq(2), eq(60))).thenReturn(List.of());
+        String version = (String) receiving.erpHistoryDetail(day, 2, 60, 3).get("version");
+        assertThrows(IllegalStateException.class,
+                () -> service.cancelSale(new ErpSalesService.SaleCancel(day, 2, 60, version, 0), "admin"));
+        verify(erp, never()).update(anyString(), any(Object[].class), anyLong());
+    }
+}

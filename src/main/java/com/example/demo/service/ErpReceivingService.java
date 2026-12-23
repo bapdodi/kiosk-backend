@@ -516,9 +516,11 @@ public class ErpReceivingService {
     }
 
     public record SaleChange(long lineId, Long ea, Long price, String remark) {}
-    public record SaleEdit(String date, int voucherNo, int vendorCode, String version, List<SaleChange> changes) {}
+    /** changes 는 고친 줄, deletes 는 뺄 줄의 lineId, adds 는 새로 넣을 줄. 한 번에 모두 저장되거나 모두 취소된다. */
+    public record SaleEdit(String date, int voucherNo, int vendorCode, String version, List<SaleChange> changes,
+            List<Long> deletes, List<VoucherLine> adds) {}
 
-    private String saleReadOnly(LocalDate date) {
+    String saleReadOnly(LocalDate date) {
         if (!writeEnabled) return "ERP 기록이 꺼져 있습니다.";
         LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
         if (date.isBefore(today.minusDays(dateWindowDays)) || date.isAfter(today.plusDays(dateWindowDays))) {
@@ -527,7 +529,7 @@ public class ErpReceivingService {
         return "";
     }
 
-    private List<Map<String,Object>> saleLines(String table, String date, int no, int customer, boolean lock) {
+    List<Map<String,Object>> saleLines(String table, String date, int no, int customer, boolean lock) {
         String sql = """
                 SELECT l.AUTOKEY AS lineId, l.EDITNO AS editNo, l.ITEMCODE AS itemCode,
                        RTRIM(i.ITEM) AS itemName, RTRIM(i.GYU) AS gyu, RTRIM(i.DANWI) AS danwi,
@@ -546,7 +548,7 @@ public class ErpReceivingService {
         return erpJdbcTemplate.queryForList(sql, date, no, customer);
     }
 
-    private String saleVersion(List<Map<String,Object>> lines) {
+    String saleVersion(List<Map<String,Object>> lines) {
         try {
             var hash = java.security.MessageDigest.getInstance("SHA-256");
             for (var line : lines) {
@@ -564,7 +566,7 @@ public class ErpReceivingService {
     @org.springframework.transaction.annotation.Transactional("erpTransactionManager")
     public Map<String,Object> editSale(SaleEdit edit, String actor) {
         if (edit.date() == null || !edit.date().matches("[0-9]{2}\\.[0-9]{2}\\.[0-9]{2}")
-                || edit.changes() == null || edit.changes().isEmpty()) {
+                || edit.changes() == null) {
             throw new IllegalArgumentException("수정할 전표와 변경 내용을 확인해 주세요.");
         }
         LocalDate date = LocalDate.parse("20" + edit.date().replace('.', '-'));
@@ -575,8 +577,35 @@ public class ErpReceivingService {
         if (!saleVersion(current).equals(edit.version())) {
             throw new IllegalStateException("다른 곳에서 전표가 변경되었습니다. 닫고 다시 열어 확인해 주세요.");
         }
+        List<Long> deletes = edit.deletes() == null ? List.of() : edit.deletes().stream().distinct().toList();
+        List<VoucherLine> adds = edit.adds() == null ? List.of() : edit.adds();
+        if (edit.changes().isEmpty() && deletes.isEmpty() && adds.isEmpty()) {
+            throw new IllegalArgumentException("수정할 전표와 변경 내용을 확인해 주세요.");
+        }
         Map<Long, Map<String,Object>> byId = new LinkedHashMap<>();
         current.forEach(line -> byId.put(((Number) line.get("lineId")).longValue(), line));
+        if (!deletes.isEmpty() || !adds.isEmpty()) {
+            requireUnlinked(current);
+            if (current.size() - deletes.size() + adds.size() < 1) {
+                throw new IllegalArgumentException("모든 품목을 뺄 수는 없습니다. 전표 취소를 사용하세요.");
+            }
+            List<Map<String,Object>> removed = new ArrayList<>();
+            for (Long id : deletes) {
+                var old = byId.remove(id);
+                if (old == null) throw new IllegalArgumentException("뺄 행을 확인해 주세요.");
+                removed.add(old);
+            }
+            if (!adds.isEmpty()) {
+                ErpVoucherLock.acquire(erpJdbcTemplate, table);
+                boolean vat = current.stream().anyMatch(line -> ((Number) line.get("vat")).longValue() != 0);
+                writer.appendSaleLines(table, edit.date(), edit.voucherNo(), edit.vendorCode(), "WEB-EDIT",
+                        buildSaleLines(adds, vat));
+            }
+            writer.deleteLines(table, deletes, actor);
+            writer.restoreSaleStock(removed);
+            log.info("ERP 매출 줄 추가·삭제 actor={} date={} no={} 추가={} 삭제={}", actor, edit.date(),
+                    edit.voucherNo(), adds.size(), deletes);
+        }
         for (SaleChange change : edit.changes()) {
             var old = byId.remove(change.lineId());
             if (old == null || change.remark() == null || change.remark().length() > 255) {
@@ -611,6 +640,48 @@ public class ErpReceivingService {
                     old.get("price"), change.price());
         }
         return erpHistoryDetail(edit.date(), edit.voucherNo(), edit.vendorCode(), 3);
+    }
+
+    /** 키오스크 주문에서 온 전표는 주문 내역과 어긋나므로 줄을 넣고 빼거나 취소할 수 없다. */
+    static void requireUnlinked(List<Map<String,Object>> lines) {
+        if (lines.stream().anyMatch(line -> "연결 주문".equals(line.get("amountLock")))) {
+            throw new IllegalStateException("키오스크 주문과 연결된 전표는 품목을 넣고 빼거나 취소할 수 없습니다.");
+        }
+    }
+
+    /** 매출 줄 검증과 금액 계산. 반품은 음수 수량이다. */
+    List<Map<String,Object>> buildSaleLines(List<VoucherLine> lines, boolean withVat) {
+        List<Map<String,Object>> rows = new ArrayList<>();
+        for (VoucherLine line : lines) {
+            if (line.itemCode() == null) throw new IllegalArgumentException("품목 코드가 없습니다.");
+            Map<String,Object> item = findItem(line.itemCode());
+            if (line.ea() == null || line.ea() == 0 || Math.abs((long) line.ea()) > 999999) {
+                throw new IllegalArgumentException("수량을 확인해 주세요: " + item.get("ITEM"));
+            }
+            if (line.price() == null || line.price() < 0) {
+                throw new IllegalArgumentException("단가를 확인해 주세요: " + item.get("ITEM"));
+            }
+            String remark = line.remark() == null ? "" : line.remark().trim();
+            if (remark.length() > 255) throw new IllegalArgumentException("적요는 255자까지 입력할 수 있습니다.");
+            long gum = (long) line.price() * line.ea();
+            Map<String,Object> row = new LinkedHashMap<>();
+            row.put("editNo", rows.size() + 1);
+            row.put("itemCode", line.itemCode());
+            row.put("ea", line.ea());
+            row.put("price", line.price());
+            row.put("gum", gum);
+            row.put("vat", withVat ? gum / 10 : 0L);
+            row.put("remark", remark);
+            rows.add(row);
+        }
+        return rows;
+    }
+
+    /** 매출 전표와 같은 번호로 들어간 입금(현금·이체 5, 카드 11) 줄. */
+    List<Map<String,Object>> salePayments(String table, String date, int no, int customer) {
+        return erpJdbcTemplate.queryForList("SELECT AUTOKEY AS lineId, KIND AS kind, GUM AS amount,"
+                + " LTRIM(RTRIM(ISNULL(BIGO,''))) AS memo FROM " + table
+                + " WHERE KIND IN (5,11) AND dDATE=? AND dNO=? AND CUST=? ORDER BY EDITNO", date, no, customer);
     }
 
     public Map<String, Object> erpHistoryDetail(String date, int voucherNo, int vendorCode, int kind) {
@@ -657,6 +728,7 @@ public class ErpReceivingService {
         if (kind == 3) {
             detail.put("readOnlyReason", saleReadOnly(parsed));
             detail.put("version", saleVersion(lines));
+            detail.put("payments", salePayments(table, date, voucherNo, vendorCode));
         }
         detail.put("lines", lines);
         return detail;
@@ -1066,7 +1138,7 @@ public class ErpReceivingService {
         return vendorCode;
     }
 
-    private String vendorName(Integer vendorCode) {
+    String vendorName(Integer vendorCode) {
         try {
             return erpJdbcTemplate.queryForObject(
                     "SELECT LTRIM(RTRIM(ISNULL(NAME,''))) FROM GURAE WHERE CODE = ?", String.class, vendorCode);
@@ -1075,7 +1147,7 @@ public class ErpReceivingService {
         }
     }
 
-    private String ilTableFor(LocalDate date) {
+    String ilTableFor(LocalDate date) {
         return "IL" + date.format(ERP_YEAR);
     }
 

@@ -21,7 +21,10 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class ErpReceivingWriter {
 
-    /** ERP 거래원장의 매입(입고) 구분. 3=매출, 4=매입, 13=발주. */
+    /** ERP 거래원장의 구분. 3=매출, 4=매입, 5=입금(현금·이체), 11=카드결제, 13=발주. */
+    static final int KIND_SALE = 3;
+    static final int KIND_RECEIPT = 5;
+    static final int KIND_CARD = 11;
     static final int KIND_PURCHASE = 4;
     static final int KIND_ORDER = 13;
 
@@ -136,14 +139,72 @@ public class ErpReceivingWriter {
         }
 
         if (kind == KIND_PURCHASE) applyStockSideEffects(lines, 1);
+        if (kind == KIND_SALE) applyStockSideEffects(lines, -1);
         return dNo;
+    }
+
+    /** 이미 있는 전표에 매출 줄을 덧붙인다. 전표번호 잠금은 부르는 쪽 트랜잭션이 잡는다. */
+    void appendSaleLines(String ilTable, String dDate, int dNo, int customer, String tag,
+            List<Map<String, Object>> lines) {
+        int editNo = nextEditNo(ilTable, dDate, dNo);
+        for (Map<String, Object> line : lines) {
+            insertLine(ilTable, dNo, editNo++, dDate, line.get("itemCode"), customer, KIND_SALE, line.get("price"),
+                    line.get("ea"), line.get("gum"), line.get("vat"), 0, line.get("remark"), tag);
+        }
+        applyStockSideEffects(lines, -1);
+    }
+
+    /**
+     * 입금 한 줄. 경영박사가 쓰는 모양 그대로다: 품목 0, 단가 칸에 계정 16(외상매출금),
+     * 카드는 KIND 11 · 수량 칸 33 · 대체 거래처 1008(카드결제), 그 밖은 KIND 5 · 0 · 0.
+     */
+    void insertReceipt(String ilTable, String dDate, int dNo, int customer, boolean card, long amount, String memo,
+            String tag) {
+        insertLine(ilTable, dNo, nextEditNo(ilTable, dDate, dNo), dDate, 0, customer, card ? KIND_CARD : KIND_RECEIPT,
+                16, card ? 33 : 0, amount, 0, card ? 1008 : 0, memo, tag);
+    }
+
+    private int nextEditNo(String ilTable, String dDate, int dNo) {
+        Integer max = erpJdbcTemplate.queryForObject("SELECT ISNULL(MAX(EDITNO),0) FROM " + ilTable
+                + " WHERE dDATE = ? AND dNO = ?", Integer.class, dDate, dNo);
+        return (max == null ? 0 : max) + 1;
+    }
+
+    private void insertLine(String ilTable, int dNo, int editNo, String dDate, Object itemCode, int customer, int kind,
+            Object price, Object ea, Object gum, Object vat, int daeche, Object bigo, String tag) {
+        erpJdbcTemplate.update("INSERT INTO " + ilTable
+                + " (dNO, EDITNO, dDATE, ITEMCODE, CUST, KIND, PRICE, EA, GUM, VAT, SA, DAECHE, EA2,"
+                + " BIGO, BIGO2, BIGO3, ORDERCODE, POINT, JIJOM)"
+                + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, '', NULL, 0, 0)",
+                dNo, editNo, dDate, itemCode, customer, kind, price, ea, gum, vat, daeche, bigo, tag);
+    }
+
+    /** 줄을 지우기 전에 경영박사 수정 이력(ILHIS)에 원본을 남긴다. 지운 줄 수가 다르면 전체를 되돌린다. */
+    void deleteLines(String ilTable, List<Long> lineIds, String actor) {
+        String history = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).format(
+                java.time.format.DateTimeFormatter.ofPattern("yy.MM.dd(E) HH:mm:ss", java.util.Locale.KOREAN))
+                + " S 명세입력삭제 (웹 관리자) " + actor;
+        for (Long id : lineIds) {
+            int saved = erpJdbcTemplate.update("INSERT INTO ILHIS (HISTORY, dNO, EDITNO, dDATE, ITEMCODE, CUST, KIND, BIGO,"
+                    + " PRICE, EA, GUM, VAT, SA, DAECHE, EA2, BIGO2, JIJOM, BIGO3, OLDKEY)"
+                    + " SELECT ?, dNO, EDITNO, dDATE, ITEMCODE, CUST, KIND, BIGO, PRICE, EA, GUM, VAT, SA, DAECHE, EA2,"
+                    + " BIGO2, JIJOM, BIGO3, AUTOKEY FROM " + ilTable + " WHERE AUTOKEY = ?", history, id);
+            if (saved != 1 || erpJdbcTemplate.update("DELETE FROM " + ilTable + " WHERE AUTOKEY = ?", id) != 1) {
+                throw new IllegalStateException("다른 곳에서 전표가 변경되었습니다. 닫고 다시 열어 확인해 주세요.");
+            }
+        }
+    }
+
+    /** 지운 매출 줄만큼 재고를 되돌린다(재고 반영을 켠 경우에만). */
+    void restoreSaleStock(List<Map<String, Object>> lines) {
+        applyStockSideEffects(lines, 1);
     }
 
     /**
      * 당일 전표번호 채번. 우리끼리의 동시 저장은 앱 잠금으로 직렬화된다(주문 전송과 같은 잠금).
      * 경영박사가 미리 뽑아 둔 MAX+1 을 비켜 가려고 MAX+2 를 쓴다. 남은 경합은 INSERT 후 자기검증으로 잡는다.
      */
-    private int nextDno(String ilTable, String dDate) {
+    int nextDno(String ilTable, String dDate) {
         ErpVoucherLock.acquire(erpJdbcTemplate, ilTable);
         Integer max = erpJdbcTemplate.queryForObject(
                 "SELECT ISNULL(MAX(dNO),0) FROM " + ilTable + " WHERE dDATE = ?", Integer.class, dDate);
