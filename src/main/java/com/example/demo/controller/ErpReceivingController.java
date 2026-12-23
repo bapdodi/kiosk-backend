@@ -49,11 +49,7 @@ public class ErpReceivingController {
 
     @GetMapping("/stock/suppliers")
     public ResponseEntity<?> stockSuppliers() {
-        return handle(() -> {
-            var rows = new java.util.ArrayList<>(erpReceivingService.stockSuppliers());
-            rows.addAll(itemSupplierService.rows());
-            return rows;
-        });
+        return handle(itemSupplierService::rows);
     }
 
     /** 품목을 구매처에 넣거나(assigned 기본 true) 뺀다. 한 품목을 여러 구매처에 넣을 수 있다. */

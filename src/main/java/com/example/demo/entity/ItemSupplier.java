@@ -27,6 +27,9 @@ public class ItemSupplier {
     @Id
     private Integer vendorCode;
 
+    /** true 면 지정이 아니라 반대로, 매입 이력이 있어도 이 구매처에서 뺀 것이다. */
+    private boolean excluded;
+
     private LocalDateTime updatedAt;
 
     @Getter
