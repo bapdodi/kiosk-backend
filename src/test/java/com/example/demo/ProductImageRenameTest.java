@@ -24,7 +24,6 @@ import com.example.demo.repository.ProductRepository;
 import com.example.demo.service.FileService;
 import com.example.demo.service.ProductCatalogCache;
 import com.example.demo.service.ProductService;
-import com.example.demo.service.channel.ChannelSyncService;
 
 /** 새 사진은 고유 URL 을 받고, 순서만 바꾸면 기존 URL 과 파일을 유지한다. */
 class ProductImageRenameTest {
@@ -37,7 +36,7 @@ class ProductImageRenameTest {
         ProductRepository repository = mock(ProductRepository.class);
         files = mock(FileService.class);
         service = new ProductService(repository, mock(CombinationRepository.class), files,
-                mock(ChannelSyncService.class), mock(ProductCatalogCache.class));
+                mock(ProductCatalogCache.class));
         product = Product.builder().id(8813L).name("소켓").images(new ArrayList<>()).build();
         when(repository.findById(8813L)).thenReturn(Optional.of(product));
         when(repository.save(any(Product.class))).thenAnswer(i -> i.getArgument(0));

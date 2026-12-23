@@ -12,7 +12,6 @@ import com.example.demo.config.StorageProperties;
 
 import io.minio.CopyObjectArgs;
 import io.minio.CopySource;
-import io.minio.GetObjectArgs;
 import io.minio.MinioClient;
 import io.minio.PutObjectArgs;
 import io.minio.RemoveObjectArgs;
@@ -87,20 +86,6 @@ public class FileService {
             return newFileName;
         } catch (Exception e) {
             throw new IOException("MinIO 이름 변경 실패: " + oldFileName + " -> " + newFileName, e);
-        }
-    }
-
-    /** 객체 바이트를 읽는다. (네이버 이미지 재업로드용) */
-    public byte[] loadFileBytes(String fileName) throws IOException {
-        try (InputStream in = minioClient.getObject(GetObjectArgs.builder()
-                .bucket(props.getBucket())
-                .object(fileName)
-                .build())) {
-            return in.readAllBytes();
-        } catch (IOException e) {
-            throw e;
-        } catch (Exception e) {
-            throw new IOException("MinIO 객체 읽기 실패: " + fileName, e);
         }
     }
 

@@ -27,7 +27,6 @@ import com.example.demo.service.ErpProductSync;
 import com.example.demo.service.FileService;
 import com.example.demo.service.ProductCatalogCache;
 import com.example.demo.service.ProductService;
-import com.example.demo.service.channel.ChannelSyncService;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 class ProductUpdateTest {
@@ -43,12 +42,12 @@ class ProductUpdateTest {
         repository = mock(ProductRepository.class);
         cache = mock(ProductCatalogCache.class);
         service = new ProductService(repository, mock(CombinationRepository.class),
-                mock(FileService.class), mock(ChannelSyncService.class), cache);
+                mock(FileService.class), cache);
         spec = Combination.builder().id_db(10L).id("100").name("15A").erpCode("100")
                 .priceA(1000).priceB(2000).priceC(3000).stock(30).sortOrder(0).build();
         product = Product.builder().id(1L).name("ERP 상품").erpCode("100").gyu("15A")
                 .priceA(1000).priceB(2000).priceC(3000).stock(30).isComplexOptions(true)
-                .brandName("기존 브랜드").originAreaCode("00").description("설명")
+                .description("설명")
                 .categories(new LinkedHashSet<>(List.of(new CategoryRef("cat", null))))
                 .images(new ArrayList<>(List.of("https://cdn/old.jpg")))
                 .combinations(new ArrayList<>(List.of(spec))).build();
@@ -57,11 +56,11 @@ class ProductUpdateTest {
     }
 
     @Test
-    void 상품명은_수정되지만_ERP값과_브랜드_원산지는_수정하지_않는다() throws Exception {
+    void 상품명은_수정되지만_ERP값은_수정하지_않는다() throws Exception {
         ProductUpdateRequest request = mapper.readValue("""
                 {"name":"변경 이름","erpCode":"999","gyu":"99A","stock":1,
                  "priceA":1,"priceB":2,"priceC":3,"isComplexOptions":false,
-                 "brandName":"변경 브랜드","originAreaCode":"99","description":"새 설명",
+                 "description":"새 설명",
                  "combinations":[{"id_db":10,"id":"999","name":"99A","erpCode":"999",
                      "stock":1,"priceA":1,"priceB":2,"priceC":3,"deleted":true,"sortOrder":5}]}
                 """, ProductUpdateRequest.class);
@@ -74,8 +73,6 @@ class ProductUpdateTest {
         assertThat(product.getPriceC()).isEqualTo(3000);
         assertThat(product.getStock()).isEqualTo(30);
         assertThat(product.getIsComplexOptions()).isTrue();
-        assertThat(product.getBrandName()).isEqualTo("기존 브랜드");
-        assertThat(product.getOriginAreaCode()).isEqualTo("00");
         assertThat(product.getDescription()).isEqualTo("새 설명");
         assertThat(spec.getName()).isEqualTo("15A");
         assertThat(spec.getId()).isEqualTo("100");

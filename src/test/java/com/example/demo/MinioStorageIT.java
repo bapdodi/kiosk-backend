@@ -21,6 +21,7 @@ import com.example.demo.controller.ImageController;
 import com.example.demo.service.FileService;
 import com.example.demo.service.StorageMigrationRunner;
 
+import io.minio.GetObjectArgs;
 import io.minio.MinioClient;
 import io.minio.RemoveObjectArgs;
 import io.minio.StatObjectArgs;
@@ -61,6 +62,12 @@ class MinioStorageIT {
         }
     }
 
+    private byte[] read(MinioClient c, String bucket, String obj) throws Exception {
+        try (var in = c.getObject(GetObjectArgs.builder().bucket(bucket).object(obj).build())) {
+            return in.readAllBytes();
+        }
+    }
+
     private void remove(MinioClient c, String bucket, String obj) {
         try {
             c.removeObject(RemoveObjectArgs.builder().bucket(bucket).object(obj).build());
@@ -86,8 +93,8 @@ class MinioStorageIT {
             assertThat(svc.fileExists(name)).isTrue();
             assertThat(exists(c, p.getBucket(), name)).isTrue();
 
-            // 2) 서빙/재업로드용 바이트가 일치
-            assertThat(svc.loadFileBytes(name)).isEqualTo(content);
+            // 2) 저장된 바이트가 일치
+            assertThat(read(c, p.getBucket(), name)).isEqualTo(content);
 
             // 3) URL 포맷 유지
             assertThat(svc.getFileUrl(name)).isEqualTo("/uploads/" + name);
@@ -100,7 +107,7 @@ class MinioStorageIT {
             assertThat(result).isEqualTo(renamed);
             assertThat(svc.fileExists(renamed)).isTrue();
             assertThat(svc.fileExists(name)).isFalse();
-            assertThat(svc.loadFileBytes(renamed)).isEqualTo(content);
+            assertThat(read(c, p.getBucket(), renamed)).isEqualTo(content);
         } finally {
             remove(c, p.getBucket(), name);
             remove(c, p.getBucket(), renamed);

@@ -21,7 +21,6 @@ import com.example.demo.entity.Combination;
 import com.example.demo.entity.Product;
 import com.example.demo.repository.CombinationRepository;
 import com.example.demo.repository.ProductRepository;
-import com.example.demo.service.channel.ChannelSyncService;
 
 import lombok.RequiredArgsConstructor;
 
@@ -32,7 +31,6 @@ public class ProductService {
     private final ProductRepository productRepository;
     private final CombinationRepository combinationRepository;
     private final FileService fileService;
-    private final ChannelSyncService channelSyncService;
     private final ProductCatalogCache productCatalogCache;
 
     public List<Product> getAllProducts() {
@@ -200,11 +198,8 @@ public class ProductService {
     @Transactional
     public void deleteProducts(List<Long> ids) {
         productCatalogCache.invalidate();
-        // 외부 판매 채널은 즉시 판매중지하고, 키오스크 상품은 30일간 휴지통에 보존한다.
+        // 키오스크 상품은 30일간 휴지통에 보존한다.
         Instant now = Instant.now();
-        for (Long id : ids) {
-            channelSyncService.suspendEverywhere(id);
-        }
         List<Product> productsToDelete = productRepository.findAllById(ids).stream()
                 .filter(product -> product.getDeletedAt() == null)
                 .toList();
@@ -222,7 +217,7 @@ public class ProductService {
      * ERP 에서 빠진 품목코드에 걸린 키오스크 상품을 정리한다.
      *
      * 규격별 옵션으로 들어가 있으면 그 옵션만 숨기고, 그렇게 해서 남은 옵션이 하나도 없거나
-     * 상품 자체가 그 코드로 묶여 있으면 상품을 휴지통으로 옮긴다(30일 보존 + 외부 채널 판매중지).
+     * 상품 자체가 그 코드로 묶여 있으면 상품을 휴지통으로 옮긴다(30일 보존).
      */
     @Transactional
     public ErpRemovalResult trashByErpCodes(Collection<String> erpCodes) {
@@ -293,7 +288,6 @@ public class ProductService {
         productCatalogCache.invalidate();
         return productRepository.findByIdAndDeletedAtIsNull(id)
                 .map(product -> {
-                    channelSyncService.suspendEverywhere(id);
                     product.setDeletedAt(Instant.now());
                     product.setDeletedBy("admin");
                     productRepository.save(product);

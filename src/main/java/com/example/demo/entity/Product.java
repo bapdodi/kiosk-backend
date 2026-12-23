@@ -57,7 +57,7 @@ public class Product {
     private Set<CategoryRef> categories = new LinkedHashSet<>();
 
     /**
-     * 키오스크·네이버·주문에 실제 사용되는 판매가. ERP OUTC(C단가) 값이 들어온다.
+     * 키오스크·주문에 실제 사용되는 판매가. ERP OUTC(C단가) 값이 들어온다.
      * DB 컬럼명은 price_c. (A/B단가는 priceA/priceB 에 별도 저장)
      */
     @Column(nullable = false)
@@ -82,21 +82,6 @@ public class Product {
     @Column
     private String gyu;
 
-    /**
-     * 원산지 코드(네이버 원산지 코드 체계). 상품마다 다르므로 상품 단위로 보관한다.
-     * 비어 있으면 매핑 시 .env 의 NAVER_ORIGIN_AREA_CODE 기본값으로 폴백한다.
-     */
-    @Column
-    private String originAreaCode;
-
-    /**
-     * 검색품질용 브랜드명. 상품마다 브랜드가 달라 개별 지정한다(프론트에서 입력).
-     * 지정되면 네이버 매핑 시 brandName/manufacturerName 에 우선 적용되고,
-     * 비어 있으면 상품명 자동검출 → .env 기본값("기타") 순으로 폴백한다.
-     */
-    @Column
-    private String brandName;
-
     @Column(nullable = false, columnDefinition = "INT DEFAULT 0")
     @Builder.Default
     private Integer stock = 0;
@@ -107,7 +92,7 @@ public class Product {
     private List<String> hashtags;
 
     /**
-     * 대표 이미지 목록. 첫 번째가 대표 사진이며 이후 순서가 키오스크/네이버 노출 순서다.
+     * 대표 이미지 목록. 첫 번째가 대표 사진이며 이후 순서가 키오스크 노출 순서다.
      * @OrderColumn(image_order) 로 리스트 인덱스를 별도 컬럼에 저장해 순서를 영구 보존한다.
      * (없으면 JPA 가 순서 없는 bag 으로 취급해 저장/조회 때 순서가 뒤섞인다.)
      */
