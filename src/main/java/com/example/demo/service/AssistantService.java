@@ -1074,9 +1074,18 @@ public class AssistantService {
 
     private Map<String, Object> recentTransactions(int itemCode) {
         if (itemCode < 100) throw new IllegalArgumentException("품목코드를 확인해 주세요. search_items 로 먼저 찾을 수 있습니다.");
-        List<Map<String, Object>> rows = receiving.recentTransactions(itemCode).stream()
+        List<Map<String, Object>> rows = receiving.recentTransactions(itemCode).stream().limit(20)
                 .map(r -> row("일자", "20" + trim(r.get("dDATE")).replace('.', '-'),
-                        "구분", switch (trim(r.get("KIND"))) { case "3" -> "매출"; case "4" -> "매입"; case "13" -> "발주"; default -> trim(r.get("KIND")); },
+                        "구분", switch (trim(r.get("KIND"))) {
+                            case "1" -> "현금매출";
+                            case "2" -> "현금매입";
+                            case "3" -> "매출";
+                            case "4" -> "매입";
+                            case "10" -> "재고조정";
+                            case "13" -> "발주";
+                            case "14" -> "견적";
+                            default -> trim(r.get("KIND"));
+                        },
                         "거래처", r.get("custName"), "수량", r.get("EA"), "단가", r.get("PRICE"), "금액", r.get("GUM")))
                 .toList();
         return Map.of("품목코드", itemCode, "거래", rows);

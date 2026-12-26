@@ -181,9 +181,15 @@ public class ErpReceivingWriter {
 
     /** 줄을 지우기 전에 경영박사 수정 이력(ILHIS)에 원본을 남긴다. 지운 줄 수가 다르면 전체를 되돌린다. */
     void deleteLines(String ilTable, List<Long> lineIds, String actor) {
+        deleteLines(ilTable, lineIds, actor, "");
+    }
+
+    /** 줄을 지우기 전에 경영박사 수정 이력(ILHIS)에 원본을 남긴다. kindLabel 예: "(발주)", "(외입)". */
+    void deleteLines(String ilTable, List<Long> lineIds, String actor, String kindLabel) {
+        String label = (kindLabel == null || kindLabel.isBlank()) ? "" : kindLabel.trim() + " ";
         String history = java.time.LocalDateTime.now(java.time.ZoneId.of("Asia/Seoul")).format(
                 java.time.format.DateTimeFormatter.ofPattern("yy.MM.dd(E) HH:mm:ss", java.util.Locale.KOREAN))
-                + " S 명세입력삭제 (웹 관리자) " + actor;
+                + " S 명세입력삭제 " + label + "(웹 관리자) " + actor;
         for (Long id : lineIds) {
             int saved = erpJdbcTemplate.update("INSERT INTO ILHIS (HISTORY, dNO, EDITNO, dDATE, ITEMCODE, CUST, KIND, BIGO,"
                     + " PRICE, EA, GUM, VAT, SA, DAECHE, EA2, BIGO2, JIJOM, BIGO3, OLDKEY)"
@@ -193,6 +199,59 @@ public class ErpReceivingWriter {
                 throw new IllegalStateException("다른 곳에서 전표가 변경되었습니다. 닫고 다시 열어 확인해 주세요.");
             }
         }
+    }
+
+    /**
+     * ERP 발주(KIND=13)·매입(KIND=4) 전표 삭제. 경영박사에서 직접 만든 전표도 삭제할 수 있으며,
+     * 삭제 전 ILHIS 에 원본을 백업하고 발주는 연결된 BALJU 행도 함께 삭제한다.
+     * 매입 전표에 같은 전표번호의 지급(KIND=6) 내역이 붙어 있으면 삭제를 거부한다.
+     */
+    @Transactional("erpTransactionManager")
+    public int deleteErpVoucher(String ilTable, String dDate, int dNo, int vendorCode, int kind,
+            int expectedLines, java.math.BigDecimal expectedAmount, String actor) {
+        if (kind != KIND_PURCHASE && kind != KIND_ORDER) {
+            throw new IllegalArgumentException("삭제할 수 없는 전표 종류입니다.");
+        }
+        List<Map<String, Object>> rows = erpJdbcTemplate.queryForList(
+                "SELECT AUTOKEY, ITEMCODE, ISNULL(EA, 0) AS EA, ISNULL(GUM, 0) AS GUM FROM " + ilTable
+                        + " WITH (UPDLOCK, HOLDLOCK)"
+                        + " WHERE KIND = ? AND dDATE = ? AND dNO = ? AND CUST = ?"
+                        + " ORDER BY EDITNO, AUTOKEY",
+                kind, dDate, dNo, vendorCode);
+        if (rows.isEmpty()) {
+            throw new IllegalStateException("전표를 찾을 수 없습니다(이미 삭제됐거나 없는 전표).");
+        }
+        java.math.BigDecimal actualAmount = java.math.BigDecimal.ZERO;
+        List<Long> lineIds = new java.util.ArrayList<>(rows.size());
+        List<Map<String, Object>> stockLines = new java.util.ArrayList<>(rows.size());
+        for (Map<String, Object> row : rows) {
+            Object gum = row.get("GUM");
+            actualAmount = actualAmount.add(gum instanceof java.math.BigDecimal bd
+                    ? bd : new java.math.BigDecimal(String.valueOf(gum == null ? 0 : gum)));
+            lineIds.add(((Number) row.get("AUTOKEY")).longValue());
+            stockLines.add(Map.of("itemCode", row.get("ITEMCODE"), "ea", row.get("EA")));
+        }
+        if (rows.size() != expectedLines || expectedAmount == null || actualAmount.compareTo(expectedAmount) != 0) {
+            throw new IllegalStateException("다른 곳에서 전표가 변경되었습니다. 새로고침 후 다시 확인해 주세요.");
+        }
+        if (kind == KIND_PURCHASE) {
+            Integer payments = erpJdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM " + ilTable + " WHERE KIND = 6 AND dDATE = ? AND dNO = ? AND CUST = ?",
+                    Integer.class, dDate, dNo, vendorCode);
+            if (payments != null && payments > 0) {
+                throw new IllegalStateException("이 매입 전표에 연결된 지급 내역이 있어 삭제할 수 없습니다. 경영박사에서 확인해 주세요.");
+            }
+        }
+        if (kind == KIND_ORDER) {
+            for (Long id : lineIds) {
+                erpJdbcTemplate.update("DELETE FROM BALJU WHERE AUTOKEYJ = ?", id);
+            }
+        }
+        deleteLines(ilTable, lineIds, actor, kind == KIND_ORDER ? "(발주)" : "(외입)");
+        if (kind == KIND_PURCHASE) {
+            applyStockSideEffects(stockLines, -1);
+        }
+        return lineIds.size();
     }
 
     /** 지운 매출 줄만큼 재고를 되돌린다(재고 반영을 켠 경우에만). */

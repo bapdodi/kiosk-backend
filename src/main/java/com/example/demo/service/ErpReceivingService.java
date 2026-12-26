@@ -155,16 +155,36 @@ public class ErpReceivingService {
         return erpJdbcTemplate.queryForList(sql, args.toArray());
     }
 
-    /** 품목의 최근 거래 20건. 매입/매출/발주를 섞어 보여줘야 "왜 재고가 이런지" 판단이 된다. */
+    /** 품목의 최근 거래(기본 50건). 올해·작년 원장을 합쳐 매입/매출/발주 등을 한 번에 보여준다. */
     public List<Map<String, Object>> recentTransactions(int itemCode) {
-        String ilTable = ilTableFor(LocalDate.now());
-        return erpJdbcTemplate.queryForList(
-                // GURAE 에도 dDATE 가 있어 접두어 없이 쓰면 ambiguous 로 깨진다.
-                "SELECT TOP 20 l.dDATE, l.dNO, l.EDITNO, l.KIND, l.CUST, l.PRICE, l.EA, l.GUM,"
-                        + " LTRIM(RTRIM(ISNULL(g.NAME,''))) AS custName, ISNULL(l.BIGO2,'') AS BIGO2"
-                        + " FROM " + ilTable + " l LEFT JOIN GURAE g ON g.CODE = l.CUST"
-                        + " WHERE l.ITEMCODE = ? ORDER BY l.dDATE DESC, l.dNO DESC, l.EDITNO DESC",
-                itemCode);
+        return recentTransactions(itemCode, 50);
+    }
+
+    /** 품목의 최근 거래. 올해·작년 IL&lt;yy&gt; 테이블 중 존재하는 것만 합산해 최신순으로 limit 건 돌려준다. */
+    public List<Map<String, Object>> recentTransactions(int itemCode, int limit) {
+        int safeLimit = Math.max(1, Math.min(200, limit));
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        List<String> sources = new ArrayList<>();
+        List<Object> args = new ArrayList<>();
+        for (int year = today.getYear(); year >= today.getYear() - 1; year--) {
+            String table = "IL" + String.format("%02d", year % 100);
+            Integer exists = erpJdbcTemplate.queryForObject(
+                    "SELECT COUNT(*) FROM sys.tables WHERE name = ?", Integer.class, table);
+            if (exists == null || exists == 0) continue;
+            sources.add("SELECT dDATE, dNO, EDITNO, KIND, CUST, PRICE, EA, GUM, BIGO, BIGO2"
+                    + " FROM [" + table + "] WHERE ITEMCODE = ?");
+            args.add(itemCode);
+        }
+        if (sources.isEmpty()) return List.of();
+        // GURAE 에도 dDATE 가 있어 접두어 없이 쓰면 ambiguous 로 깨진다.
+        String sql = "SELECT TOP (" + safeLimit + ") l.dDATE, l.dNO, l.EDITNO, l.KIND, l.CUST, l.PRICE, l.EA, l.GUM,"
+                + " LTRIM(RTRIM(ISNULL(g.NAME,''))) AS custName,"
+                + " LTRIM(RTRIM(ISNULL(l.BIGO,''))) AS BIGO,"
+                + " ISNULL(l.BIGO2,'') AS BIGO2"
+                + " FROM (" + String.join(" UNION ALL ", sources) + ") l"
+                + " LEFT JOIN GURAE g ON g.CODE = l.CUST"
+                + " ORDER BY l.dDATE DESC, l.dNO DESC, l.EDITNO DESC";
+        return erpJdbcTemplate.queryForList(sql, args.toArray());
     }
 
     /**
@@ -506,6 +526,10 @@ public class ErpReceivingService {
             String tag = String.valueOf(row.remove("tag"));
             row.put("orderRequestId", kind == ErpReceivingWriter.KIND_ORDER && tag.startsWith(ORDER_TAG_PREFIX)
                     ? tag.substring(ORDER_TAG_PREFIX.length()) : null);
+            String erpDate = String.valueOf(row.get("erpDate"));
+            boolean cancellable = erpDate.matches("\\d{2}\\.\\d{2}\\.\\d{2}")
+                    && withinDateWindow(LocalDate.parse("20" + erpDate.replace('.', '-')));
+            row.put("cancellable", cancellable);
         }
         result.sort((a, b) -> {
             int dateCompare = String.valueOf(b.get("erpDate")).compareTo(String.valueOf(a.get("erpDate")));
@@ -729,6 +753,8 @@ public class ErpReceivingService {
             detail.put("readOnlyReason", saleReadOnly(parsed));
             detail.put("version", saleVersion(lines));
             detail.put("payments", salePayments(table, date, voucherNo, vendorCode));
+        } else {
+            detail.put("cancellable", withinDateWindow(parsed));
         }
         detail.put("lines", lines);
         return detail;
@@ -830,6 +856,41 @@ public class ErpReceivingService {
         log.info("ERP 입고 전표 저장: {} {} dNO={} {}줄 {}원", voucher.ilTable, voucher.dDate, voucher.dNo,
                 voucher.lines.size(), voucher.totalAmount);
         return result(saved, false);
+    }
+
+    /**
+     * ERP 발주·매입 전표 통합 삭제. 경영박사에서 직접 만든 전표도 허용 기간 내라면 삭제할 수 있다.
+     * 매입 전표에 대응하는 로컬 이력(ErpReceiptLog)이 있으면 함께 CANCELLED 로 표시한다.
+     */
+    public Map<String, Object> deleteErpVoucher(VoucherDeleteRequest request, String actor) {
+        if (!writeEnabled) {
+            throw new IllegalStateException("읽기 전용 모드입니다.");
+        }
+        if (request == null || (request.kind() != ErpReceivingWriter.KIND_PURCHASE && request.kind() != ErpReceivingWriter.KIND_ORDER)
+                || request.date() == null || !request.date().matches("\\d{2}\\.\\d{2}\\.\\d{2}")
+                || request.expectedLines() <= 0 || request.expectedAmount() == null) {
+            throw new IllegalArgumentException("삭제할 전표 정보를 확인해 주세요.");
+        }
+        LocalDate parsed = LocalDate.parse("20" + request.date().replace('.', '-'));
+        checkDateWindow(parsed);
+        int deleted = writer.deleteErpVoucher(ilTableFor(parsed), request.date(), request.voucherNo(),
+                request.vendorCode(), request.kind(), request.expectedLines(), request.expectedAmount(), actor);
+        if (request.kind() == ErpReceivingWriter.KIND_PURCHASE) {
+            for (ErpReceiptLog logRow : receiptLogRepository.findByErpDateBetweenOrderByCreatedAtDesc(
+                    request.date(), request.date())) {
+                if ("CREATED".equals(logRow.getStatus())
+                        && logRow.getVoucherNo() == request.voucherNo()
+                        && String.valueOf(request.vendorCode()).equals(logRow.getVendorCode())) {
+                    logRow.setStatus("CANCELLED");
+                    logRow.setCancelledAt(LocalDateTime.now());
+                    logRow.setCancelledBy(actor);
+                    receiptLogRepository.save(logRow);
+                }
+            }
+        }
+        log.info("ERP 전표 삭제 actor={} kind={} date={} no={} vendor={} lines={}",
+                actor, request.kind(), request.date(), request.voucherNo(), request.vendorCode(), deleted);
+        return Map.of("cancelled", true, "deleted", deleted);
     }
 
     /** 취소: BIGO2 태그가 붙은 우리 전표만 지운다. 남의 줄은 절대 건드리지 않는다. */
@@ -1097,9 +1158,13 @@ public class ErpReceivingService {
         return v;
     }
 
+    private boolean withinDateWindow(LocalDate date) {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        return !date.isAfter(today.plusDays(dateWindowDays)) && !date.isBefore(today.minusDays(dateWindowDays));
+    }
+
     private void checkDateWindow(LocalDate date) {
-        LocalDate today = LocalDate.now();
-        if (date.isAfter(today.plusDays(dateWindowDays)) || date.isBefore(today.minusDays(dateWindowDays))) {
+        if (!withinDateWindow(date)) {
             throw new IllegalArgumentException(
                     "입고일자는 오늘 기준 " + dateWindowDays + "일 이내만 가능합니다. (경영박사 월마감 보호)");
         }
@@ -1183,6 +1248,9 @@ public class ErpReceivingService {
 
     public record VoucherRequest(String clientRequestId, String date, Integer vendorCode, String memo,
             List<VoucherLine> lines) {}
+
+    public record VoucherDeleteRequest(String date, int voucherNo, int vendorCode, int kind,
+            int expectedLines, java.math.BigDecimal expectedAmount) {}
 
     /** 검증까지 끝난, ERP 에 들어갈 최종 형태. */
     private static class Voucher {

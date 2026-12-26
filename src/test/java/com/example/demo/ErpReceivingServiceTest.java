@@ -181,4 +181,98 @@ class ErpReceivingServiceTest {
         assertTrue(searchCaptor.getAllValues().stream().anyMatch(sql ->
                 sql.contains("TOP 50") && sql.contains("current_stock") && sql.contains("COALESCE(s.quantity, 0) AS JEGO")));
     }
+
+    @Test
+    void 최근거래는_올해와_작년_원장을_합쳐_건수상한을_적용해_조회한다() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        String thisYearTable = "IL" + String.format("%02d", today.getYear() % 100);
+        String lastYearTable = "IL" + String.format("%02d", (today.getYear() - 1) % 100);
+
+        service.recentTransactions(5062, 50);
+        service.recentTransactions(5062, 999);
+        service.recentTransactions(5062, 0);
+
+        org.mockito.ArgumentCaptor<String> sqlCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(erp, org.mockito.Mockito.times(3)).queryForList(sqlCaptor.capture(), eq(5062), eq(5062));
+        List<String> queries = sqlCaptor.getAllValues();
+
+        assertTrue(queries.get(0).contains("TOP (50)")
+                && queries.get(0).contains("[" + thisYearTable + "]")
+                && queries.get(0).contains("[" + lastYearTable + "]")
+                && queries.get(0).contains("UNION ALL")
+                && queries.get(0).contains("AS BIGO"));
+        assertTrue(queries.get(1).contains("TOP (200)"));
+        assertTrue(queries.get(2).contains("TOP (1)"));
+
+        when(erp.queryForObject(anyString(), eq(Integer.class), any(Object[].class))).thenReturn(0);
+        assertEquals(List.of(), service.recentTransactions(5062, 50));
+    }
+
+    @Test
+    void 통합삭제는_허용기간내_발주와_매입을_삭제하고_로컬로그를_취소상태로_바꾼다() {
+        String todayErp = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"))
+                .format(java.time.format.DateTimeFormatter.ofPattern("yy.MM.dd"));
+        String ilTable = "IL" + todayErp.substring(0, 2);
+        var logRow = new com.example.demo.entity.ErpReceiptLog();
+        logRow.setVoucherNo(40);
+        logRow.setVendorCode("792");
+        logRow.setStatus("CREATED");
+        when(repository.findByErpDateBetweenOrderByCreatedAtDesc(todayErp, todayErp))
+                .thenReturn(List.of(logRow));
+        when(writer.deleteErpVoucher(ilTable, todayErp, 40, 792, 4, 2, new java.math.BigDecimal("24000"), "admin"))
+                .thenReturn(2);
+
+        var req = new ErpReceivingService.VoucherDeleteRequest(
+                todayErp, 40, 792, 4, 2, new java.math.BigDecimal("24000"));
+        var res = service.deleteErpVoucher(req, "admin");
+
+        assertEquals(true, res.get("cancelled"));
+        assertEquals(2, res.get("deleted"));
+        assertEquals("CANCELLED", logRow.getStatus());
+        verify(repository).save(logRow);
+
+        // KIND=3 거부
+        assertThrows(IllegalArgumentException.class, () -> service.deleteErpVoucher(
+                new ErpReceivingService.VoucherDeleteRequest(todayErp, 40, 792, 3, 2, new java.math.BigDecimal("24000")),
+                "admin"));
+
+        // 기간 밖 날짜 거부
+        String oldDate = LocalDate.now(java.time.ZoneId.of("Asia/Seoul")).minusDays(30)
+                .format(java.time.format.DateTimeFormatter.ofPattern("yy.MM.dd"));
+        assertThrows(IllegalArgumentException.class, () -> service.deleteErpVoucher(
+                new ErpReceivingService.VoucherDeleteRequest(oldDate, 40, 792, 13, 1, new java.math.BigDecimal("1000")),
+                "admin"));
+
+        // 읽기 전용 거부
+        ReflectionTestUtils.setField(service, "writeEnabled", false);
+        assertThrows(IllegalStateException.class, () -> service.deleteErpVoucher(req, "admin"));
+    }
+
+    @Test
+    void 발주와_매입_조회및상세는_허용기간에_따라_cancellable을_내려준다() {
+        LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
+        String todayErp = today.format(java.time.format.DateTimeFormatter.ofPattern("yy.MM.dd"));
+        String oldErp = today.minusDays(30).format(java.time.format.DateTimeFormatter.ofPattern("yy.MM.dd"));
+
+        var todayRow = new java.util.HashMap<String, Object>(Map.of("erpDate", todayErp, "voucherNo", 1, "vendorCode", 792, "tag", ""));
+        var oldRow = new java.util.HashMap<String, Object>(Map.of("erpDate", oldErp, "voucherNo", 2, "vendorCode", 792, "tag", ""));
+        when(erp.queryForList(anyString(), any(Object[].class)))
+                .thenReturn(new java.util.ArrayList<>(List.of(todayRow, oldRow)));
+        when(repository.findByErpDateBetweenOrderByCreatedAtDesc(anyString(), anyString())).thenReturn(List.of());
+
+        var rows = service.erpHistory(today.minusDays(30).toString(), today.toString(), "", 13);
+        assertEquals(true, rows.get(0).get("cancellable"));
+        assertEquals(false, rows.get(1).get("cancellable"));
+
+        when(erp.queryForList(org.mockito.ArgumentMatchers.contains("AS itemName"), eq(13), eq(todayErp), eq(1), eq(792)))
+                .thenReturn(List.of(new java.util.HashMap<>(Map.of("editNo", 1, "itemCode", 5062, "gum", 12000, "vat", 1200))));
+        when(erp.queryForList(org.mockito.ArgumentMatchers.contains("AS unit"), eq(13), eq(todayErp), eq(1), eq(792)))
+                .thenReturn(List.of(Map.of("EDITNO", 1, "unit", "롤", "memo", "")));
+        when(erp.queryForList(org.mockito.ArgumentMatchers.contains("AS itemName"), eq(13), eq(oldErp), eq(2), eq(792)))
+                .thenReturn(List.of(new java.util.HashMap<>(Map.of("editNo", 1, "itemCode", 5062, "gum", 12000, "vat", 1200))));
+        when(erp.queryForList(org.mockito.ArgumentMatchers.contains("AS unit"), eq(13), eq(oldErp), eq(2), eq(792)))
+                .thenReturn(List.of(Map.of("EDITNO", 1, "unit", "롤", "memo", "")));
+        assertEquals(true, service.erpHistoryDetail(todayErp, 1, 792, 13).get("cancellable"));
+        assertEquals(false, service.erpHistoryDetail(oldErp, 2, 792, 13).get("cancellable"));
+    }
 }

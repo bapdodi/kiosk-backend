@@ -37,4 +37,11 @@ class ErpStockTest {
         assertThat(a.getStock()).isZero();
         assertThat(out.getCombinations().get(0).getProduct()).isSameAs(out);
     }
+
+    @Test
+    void 현재고_쿼리는_현금매출과_현금매입을_포함한다() {
+        String sql = ErpStockQuery.withCurrentStock("SELECT i.CODE, COALESCE(s.quantity, 0) AS JEGO FROM [ITEM] i LEFT JOIN current_stock s ON s.ITEMCODE = i.CODE");
+        assertThat(sql).contains("CASE WHEN KIND IN (1, 3) THEN -EA ELSE EA END");
+        assertThat(sql).contains("KIND IN (1, 2, 3, 4, 10)");
+    }
 }

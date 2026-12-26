@@ -16,13 +16,14 @@ final class ErpStockQuery {
     }
 
     // 당해 연도 기초이월에 오늘까지의 매입·매출·기타 재고 전표를 합산한다.
+    // 1=현금매출(-), 2=현금매입(+), 3=외상매출(-), 4=외상매입(+), 10=재고조정(부호 그대로)
     static String withCurrentStock(String query) {
         LocalDate today = LocalDate.now(ERP_ZONE);
         return """
                 WITH movement AS (
-                    SELECT ITEMCODE, SUM(CASE WHEN KIND = 3 THEN -EA ELSE EA END) AS quantity
+                    SELECT ITEMCODE, SUM(CASE WHEN KIND IN (1, 3) THEN -EA ELSE EA END) AS quantity
                     FROM [IL%1$s]
-                    WHERE ITEMCODE >= 100 AND KIND IN (3, 4, 10) AND dDATE <= '%2$s'
+                    WHERE ITEMCODE >= 100 AND KIND IN (1, 2, 3, 4, 10) AND dDATE <= '%2$s'
                     GROUP BY ITEMCODE
                 ), current_stock AS (
                     SELECT COALESCE(o.ITEMCODE, m.ITEMCODE) AS ITEMCODE,

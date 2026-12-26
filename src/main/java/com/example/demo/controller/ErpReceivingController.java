@@ -81,8 +81,9 @@ public class ErpReceivingController {
     }
 
     @GetMapping("/items/{code}/recent")
-    public ResponseEntity<?> recent(@PathVariable int code) {
-        return handle(() -> erpReceivingService.recentTransactions(code));
+    public ResponseEntity<?> recent(@PathVariable int code,
+            @RequestParam(value = "limit", defaultValue = "50") int limit) {
+        return handle(() -> erpReceivingService.recentTransactions(code, limit));
     }
 
     @GetMapping("/vendors")
@@ -108,6 +109,13 @@ public class ErpReceivingController {
     public ResponseEntity<?> erpHistoryDetail(@RequestParam String date, @RequestParam int voucherNo,
             @RequestParam int vendorCode, @RequestParam(value = "kind", defaultValue = "4") int kind) {
         return handle(() -> erpReceivingService.erpHistoryDetail(date, voucherNo, vendorCode, kind));
+    }
+
+    /** 경영박사에서 직접 만든 발주·매입 전표도 허용 기간 내라면 ILHIS 백업 후 삭제한다. */
+    @PostMapping("/history/delete")
+    public ResponseEntity<?> deleteErpVoucher(@RequestBody ErpReceivingService.VoucherDeleteRequest request,
+            Authentication auth) {
+        return handle(() -> erpReceivingService.deleteErpVoucher(request, actor(auth)));
     }
 
     @GetMapping("/history/{id}")
