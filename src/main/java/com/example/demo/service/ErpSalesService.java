@@ -210,10 +210,10 @@ public class ErpSalesService {
             no = writer.nextDno(table, day);
         }
         writer.insertReceipt(table, day, no, request.customer(), "CARD".equals(request.method()), request.amount(), memo, tag);
-        // 새 번호를 경영박사가 같은 순간에 썼다면 되돌린다.
-        Integer foreign = request.voucherNo() != null ? 0 : erp.queryForObject("SELECT COUNT(*) FROM " + table
-                + " WHERE dDATE=? AND dNO=? AND ISNULL(BIGO2,'')<>?", Integer.class, day, no, tag);
-        if (foreign != null && foreign > 0) throw new IllegalStateException("전표번호가 겹쳤습니다. 다시 저장해 주세요.");
+        // 새 번호를 경영박사가 같은 순간에 쓰거나 JUNPO 잠금을 잡았다면 되돌린다.
+        if (request.voucherNo() == null && ErpVoucherLock.hasVoucherConflict(erp, table, day, no, tag)) {
+            throw new IllegalStateException("전표번호가 겹쳤습니다. 다시 저장해 주세요.");
+        }
         log.info("ERP 입금 등록 actor={} date={} no={} 거래처={} 금액={} 방법={}", actor, day, no, request.customer(),
                 request.amount(), request.method());
         return Map.of("erpDate", day, "voucherNo", no);

@@ -38,6 +38,7 @@ class ErpOrderSenderIT {
             erp.update("DELETE FROM SUJU WHERE BALJUNO = ?", tag);
             erp.update("DELETE FROM KIOSK_ORDER_RECEIPT WHERE ORDER_ID = ?", id);
         }
+        erp.update("DELETE FROM JUNPO WHERE USERNAME = ?", "TEST-KIOSK-JUNPO-LOCK");
     }
 
     @Test
@@ -57,6 +58,24 @@ class ErpOrderSenderIT {
         assertThat(first.getItems().get(0).getChargedPrice()).isEqualTo(4000);
         assertThat(second.getItems().get(0).getChargedPrice()).isEqualTo(4000);
         assertThat(first.getTotalAmount()).isEqualTo(4000);
+    }
+
+    @Test
+    void 경영박사_JUNPO에_선점된_번호를_피해서_채번한다() {
+        Integer ilMax = erp.queryForObject(
+                "SELECT ISNULL(MAX(dNO), 0) FROM IL26 WHERE dDATE = ?", Integer.class, DATE);
+        int reservedInJunpo = (ilMax != null ? ilMax : 0) + 2;
+        erp.update(
+                "INSERT INTO JUNPO (USERNAME, dDATE, JUNNO, CUST, DAECHE, SA, BIGO) VALUES (?, ?, ?, 0, 0, 0, ?)",
+                "TEST-KIOSK-JUNPO-LOCK", DATE, reservedInJunpo, "ADMIN TEST-PC");
+
+        Order first = order(FIRST_ID);
+        sender.sendOrderToErp(first);
+
+        Integer assigned = erp.queryForObject(
+                "SELECT DISTINCT dNO FROM IL26 WHERE dDATE = ? AND BIGO2 = ?", Integer.class,
+                DATE, "KIOSK-" + FIRST_ID);
+        assertThat(assigned).isGreaterThanOrEqualTo(reservedInJunpo + 2);
     }
 
     private static Order order(long id) {
