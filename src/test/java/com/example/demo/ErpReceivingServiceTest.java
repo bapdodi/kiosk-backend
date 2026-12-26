@@ -275,4 +275,24 @@ class ErpReceivingServiceTest {
         assertEquals(true, service.erpHistoryDetail(todayErp, 1, 792, 13).get("cancellable"));
         assertEquals(false, service.erpHistoryDetail(oldErp, 2, 792, 13).get("cancellable"));
     }
+
+    @Test
+    void stockSuppliers는_60초_캐시로_중복스캔을_피하고_발주이력_동기화는_테이블당_1회만_실행한다() {
+        when(erp.queryForList(org.mockito.ArgumentMatchers.contains("sys.tables"), eq(String.class)))
+                .thenReturn(List.of("IL26"));
+        when(erp.queryForList(org.mockito.ArgumentMatchers.contains("WITH purchases AS"), any(Object[].class)))
+                .thenReturn(List.of(Map.of("vendorCode", 792, "vendorName", "(주)태은플라자", "itemCode", 5062, "price", 12000)));
+
+        var first = service.stockSuppliers();
+        var second = service.stockSuppliers();
+        assertEquals(first, second);
+        verify(erp, org.mockito.Mockito.times(1))
+                .queryForList(org.mockito.ArgumentMatchers.contains("WITH purchases AS"), any(Object[].class));
+
+        when(erp.queryForList(org.mockito.ArgumentMatchers.contains("GROUP BY l.dDATE"), any(Object[].class)))
+                .thenReturn(List.of());
+        service.erpHistory("2026-12-01", "2026-12-26", "", 13);
+        service.erpHistory("2026-12-01", "2026-12-26", "", 13);
+        verify(writer, org.mockito.Mockito.times(1)).syncMissingBaljuRecords("IL26");
+    }
 }

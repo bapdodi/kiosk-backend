@@ -83,4 +83,44 @@ class ErpSalesServiceTest {
                 () -> service.cancelSale(new ErpSalesService.SaleCancel(day, 2, 60, version, 0), "admin"));
         verify(erp, never()).update(anyString(), any(Object[].class), anyLong());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void ledgerDetailComputesRunningBalancesFromOpening() {
+        when(erp.queryForObject(contains("SELECT COUNT(*) FROM MISU"), eq(Integer.class))).thenReturn(1);
+        when(erp.query(contains("MISU"), any(org.springframework.jdbc.core.ResultSetExtractor.class), eq(22)))
+                .thenReturn(java.math.BigDecimal.ZERO);
+        when(erp.queryForObject(contains("dDATE < ?"), eq(java.math.BigDecimal.class), eq(22), eq("26.12.01")))
+                .thenReturn(new java.math.BigDecimal("-14100"));
+        when(erp.queryForObject(contains("FROM GURAE WHERE CODE = ?"), eq(String.class), eq(22)))
+                .thenReturn("가림설비인테리어");
+        var r1 = new java.util.HashMap<String, Object>(Map.of("date", "26.12.14", "voucherNo", 53, "kind", 3, "change", new java.math.BigDecimal("15180")));
+        var r2 = new java.util.HashMap<String, Object>(Map.of("date", "26.12.14", "voucherNo", 53, "kind", 3, "change", new java.math.BigDecimal("14300")));
+        var r3 = new java.util.HashMap<String, Object>(Map.of("date", "26.12.15", "voucherNo", 54, "kind", 11, "change", new java.math.BigDecimal("-10000")));
+        when(erp.queryForList(contains("ORDER BY l.dDATE, l.dNO, l.EDITNO, l.AUTOKEY"), eq(22), eq("26.12.01"), eq("26.12.24")))
+                .thenReturn(List.of(r1, r2, r3));
+
+        var detail = service.ledgerDetail(22, "2026-12-01", "2026-12-24");
+
+        org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("-14100"), detail.get("opening"));
+        org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("5380"), detail.get("closing"));
+        var rows = (List<Map<String, Object>>) detail.get("rows");
+        org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("1080"), rows.get(0).get("balance"));
+        org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("15380"), rows.get(1).get("balance"));
+        org.junit.jupiter.api.Assertions.assertEquals(new java.math.BigDecimal("5380"), rows.get(2).get("balance"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void saleLinesUsesTop5001AndMarksTruncated() {
+        List<Map<String, Object>> over = java.util.stream.IntStream.range(0, 5001)
+                .<Map<String, Object>>mapToObj(i -> Map.of("lineId", (long) i, "date", "26.12.01", "voucherNo", 1, "vendorCode", 22))
+                .toList();
+        when(erp.queryForList(contains("TOP (5001)"), eq("26.12.01"), eq("26.12.26"))).thenReturn(over);
+
+        var result = service.saleLines("2026-12-01", "2026-12-26", "");
+
+        org.junit.jupiter.api.Assertions.assertEquals(true, result.get("truncated"));
+        org.junit.jupiter.api.Assertions.assertEquals(5000, ((List<?>) result.get("rows")).size());
+    }
 }

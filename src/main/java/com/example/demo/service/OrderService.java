@@ -41,6 +41,30 @@ public class OrderService {
         return orderRepository.findAllByOrderByTimestampDescIdDesc();
     }
 
+    /** 기간 필터 주문 조회(YYYY-MM-DD, 종료일 포함). 둘 다 비면 전체 주문을 돌려준다. */
+    public List<Order> getOrders(String fromText, String toText) {
+        boolean hasFrom = fromText != null && !fromText.isBlank();
+        boolean hasTo = toText != null && !toText.isBlank();
+        if (!hasFrom && !hasTo) {
+            return getAllOrders();
+        }
+        try {
+            if (hasFrom && hasTo) {
+                LocalDateTime from = java.time.LocalDate.parse(fromText.trim()).atStartOfDay();
+                LocalDateTime to = java.time.LocalDate.parse(toText.trim()).plusDays(1).atStartOfDay();
+                return orderRepository.findByTimestampGreaterThanEqualAndTimestampLessThanOrderByTimestampDescIdDesc(from, to);
+            }
+            if (hasFrom) {
+                LocalDateTime from = java.time.LocalDate.parse(fromText.trim()).atStartOfDay();
+                return orderRepository.findByTimestampGreaterThanEqualOrderByTimestampDescIdDesc(from);
+            }
+            LocalDateTime to = java.time.LocalDate.parse(toText.trim()).plusDays(1).atStartOfDay();
+            return orderRepository.findByTimestampLessThanOrderByTimestampDescIdDesc(to);
+        } catch (java.time.format.DateTimeParseException e) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "날짜 형식이 올바르지 않습니다.");
+        }
+    }
+
     @Transactional
     public Order createOrder(Order order, String requestId) {
         resetServerOwnedFields(order);

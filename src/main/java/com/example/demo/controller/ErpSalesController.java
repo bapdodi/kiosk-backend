@@ -37,6 +37,17 @@ public class ErpSalesController {
         return service.ledger(customer, from, to);
     }
 
+    @GetMapping("/ledger/detail")
+    public Map<String, Object> ledgerDetail(@RequestParam int customer, @RequestParam String from, @RequestParam String to) {
+        return service.ledgerDetail(customer, from, to);
+    }
+
+    @GetMapping("/lines")
+    public Map<String, Object> saleLines(@RequestParam String from, @RequestParam String to,
+            @RequestParam(value = "q", required = false) String q) {
+        return service.saleLines(from, to, q);
+    }
+
     @GetMapping("/summary")
     public List<Map<String, Object>> summary(@RequestParam String from, @RequestParam String to, @RequestParam String by) {
         return service.summary(from, to, by);

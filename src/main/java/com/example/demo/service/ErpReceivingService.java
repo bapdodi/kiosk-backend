@@ -59,9 +59,15 @@ public class ErpReceivingService {
     private static final DateTimeFormatter ERP_DATE = DateTimeFormatter.ofPattern("yy.MM.dd");
     private static final DateTimeFormatter ERP_YEAR = DateTimeFormatter.ofPattern("yy");
 
+    private static final long SUPPLIERS_CACHE_TTL_MS = 60_000L;
+
+    private record SuppliersCache(long expiresAt, List<Map<String, Object>> rows) {}
+
     private final JdbcTemplate erpJdbcTemplate;
     private final ErpReceiptLogRepository receiptLogRepository;
     private final ErpReceivingWriter writer;
+    private final java.util.Set<String> syncedBaljuTables = java.util.concurrent.ConcurrentHashMap.newKeySet();
+    private volatile SuppliersCache suppliersCache;
 
     @Value("${erp.receiving.write-enabled:false}")
     private boolean writeEnabled;
@@ -380,8 +386,13 @@ public class ErpReceivingService {
         return sorted.get(sorted.size() / 2);
     }
 
-    /** 구매처마다 마지막으로 매입한 단가. 재고는 품목 단위이므로 별도로 조회한다. */
+    /** 구매처마다 마지막으로 매입한 단가. 재고는 품목 단위이므로 별도로 조회한다. (27개 연도 테이블 스캔이라 60초 캐시) */
     public List<Map<String, Object>> stockSuppliers() {
+        long now = System.currentTimeMillis();
+        SuppliersCache cached = suppliersCache;
+        if (cached != null && now < cached.expiresAt()) {
+            return cached.rows();
+        }
         LocalDate today = LocalDate.now(java.time.ZoneId.of("Asia/Seoul"));
         List<String> sources = new ArrayList<>();
         for (String table : erpJdbcTemplate.queryForList(
@@ -391,7 +402,7 @@ public class ErpReceivingService {
                     + "] WHERE KIND=4 AND EA>0 AND ITEMCODE>=100 AND CUST IS NOT NULL");
         }
         if (sources.isEmpty()) return List.of();
-        return erpJdbcTemplate.queryForList("""
+        List<Map<String, Object>> rows = List.copyOf(erpJdbcTemplate.queryForList("""
                 WITH purchases AS (%s), ranked AS (
                     SELECT *, ROW_NUMBER() OVER (PARTITION BY CUST, ITEMCODE ORDER BY dDATE DESC, AUTOKEY DESC) AS rn
                     FROM purchases WHERE dDATE <= ?
@@ -400,7 +411,9 @@ public class ErpReceivingService {
                        r.ITEMCODE AS itemCode, r.PRICE AS price, r.dDATE AS purchased
                 FROM ranked r LEFT JOIN GURAE g ON g.CODE=r.CUST WHERE r.rn=1
                 ORDER BY g.NAME, r.CUST
-                """.formatted(String.join(" UNION ALL ", sources)), today.format(ERP_DATE));
+                """.formatted(String.join(" UNION ALL ", sources)), today.format(ERP_DATE)));
+        suppliersCache = new SuppliersCache(now + SUPPLIERS_CACHE_TTL_MS, rows);
+        return rows;
     }
 
     /** 재고 조회용 전체 품목. 검색 없이 처음부터 다 보여 주고 거르는 것은 화면에서 한다(약 5천 건). */
@@ -474,7 +487,7 @@ public class ErpReceivingService {
             Integer exists = erpJdbcTemplate.queryForObject(
                     "SELECT COUNT(*) FROM sys.tables WHERE name = ?", Integer.class, table);
             if (exists == null || exists == 0) continue;
-            if (kind == ErpReceivingWriter.KIND_ORDER) {
+            if (kind == ErpReceivingWriter.KIND_ORDER && syncedBaljuTables.add(table)) {
                 writer.syncMissingBaljuRecords(table);
             }
             LocalDate partFrom = year == fromDate.getYear() ? fromDate : LocalDate.of(year, 1, 1);
@@ -853,6 +866,7 @@ public class ErpReceivingService {
         voucher.dNo = writer.insertVoucher(voucher.requestId, voucher.tag, voucher.ilTable, voucher.dDate,
                 voucher.vendorCode, voucher.memo, voucher.lines, actor);
         ErpReceiptLog saved = saveLog(voucher, actor);
+        suppliersCache = null;
         log.info("ERP 입고 전표 저장: {} {} dNO={} {}줄 {}원", voucher.ilTable, voucher.dDate, voucher.dNo,
                 voucher.lines.size(), voucher.totalAmount);
         return result(saved, false);
@@ -876,6 +890,7 @@ public class ErpReceivingService {
         int deleted = writer.deleteErpVoucher(ilTableFor(parsed), request.date(), request.voucherNo(),
                 request.vendorCode(), request.kind(), request.expectedLines(), request.expectedAmount(), actor);
         if (request.kind() == ErpReceivingWriter.KIND_PURCHASE) {
+            suppliersCache = null;
             for (ErpReceiptLog logRow : receiptLogRepository.findByErpDateBetweenOrderByCreatedAtDesc(
                     request.date(), request.date())) {
                 if ("CREATED".equals(logRow.getStatus())
@@ -915,6 +930,7 @@ public class ErpReceivingService {
         logRow.setCancelledAt(LocalDateTime.now());
         logRow.setCancelledBy(actor);
         receiptLogRepository.save(logRow);
+        suppliersCache = null;
         return Map.of("cancelled", true, "id", logRow.getId());
     }
 

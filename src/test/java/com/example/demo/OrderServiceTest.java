@@ -103,4 +103,21 @@ class OrderServiceTest {
         verifyNoInteractions(stamps);
         verify(orders, never()).save(any(Order.class));
     }
+
+    @Test
+    void 주문조회는_기간파라미터에_따라_전체_또는_구간을_조회한다() {
+        service.getOrders(null, null);
+        verify(orders).findAllByOrderByTimestampDescIdDesc();
+
+        service.getOrders("2026-12-20", null);
+        verify(orders).findByTimestampGreaterThanEqualOrderByTimestampDescIdDesc(
+                java.time.LocalDate.of(2026, 12, 20).atStartOfDay());
+
+        service.getOrders("2026-12-01", "2026-12-26");
+        verify(orders).findByTimestampGreaterThanEqualAndTimestampLessThanOrderByTimestampDescIdDesc(
+                java.time.LocalDate.of(2026, 12, 1).atStartOfDay(),
+                java.time.LocalDate.of(2026, 12, 27).atStartOfDay());
+
+        assertThrows(ResponseStatusException.class, () -> service.getOrders("bad-date", null));
+    }
 }

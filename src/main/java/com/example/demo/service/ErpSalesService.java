@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import com.example.demo.service.ErpReceivingService.VoucherLine;
+import com.example.demo.util.HangulKeyboard;
 
 import lombok.extern.slf4j.Slf4j;
 
@@ -71,17 +72,23 @@ public class ErpSalesService {
                 """.formatted(EFFECT, table("MISU", base)), month, month, today.format(ERP_DATE));
     }
 
-    /** 거래처 원장: 시작일 전 잔액(opening)과 기간 안의 전표별 증감·잔액. */
-    public Map<String, Object> ledger(int customer, String fromText, String toText) {
-        LocalDate from = LocalDate.parse(fromText), to = LocalDate.parse(toText);
-        checkPeriod(from, to);
+    private static final int MAX_DETAIL_LINES = 5000;
+
+    private BigDecimal openingBalance(int customer, LocalDate from) {
         int base = baseYear(from.getYear());
         BigDecimal carry = erp.query("SELECT IWOL1 FROM " + table("MISU", base) + " WHERE CODE=?",
                 rs -> rs.next() ? rs.getBigDecimal(1) : BigDecimal.ZERO, customer);
         BigDecimal before = erp.queryForObject("WITH l AS (" + union(base, from.getYear(), "KIND, GUM, VAT, dDATE, CUST",
                 "KIND IN (3,4,5,6,11)") + ") SELECT ISNULL(SUM(" + EFFECT + "),0) FROM l WHERE CUST=? AND dDATE < ?",
                 BigDecimal.class, customer, from.format(ERP_DATE));
-        BigDecimal opening = (carry == null ? BigDecimal.ZERO : carry).add(before);
+        return (carry == null ? BigDecimal.ZERO : carry).add(before == null ? BigDecimal.ZERO : before);
+    }
+
+    /** 거래처 원장: 시작일 전 잔액(opening)과 기간 안의 전표별 증감·잔액. */
+    public Map<String, Object> ledger(int customer, String fromText, String toText) {
+        LocalDate from = LocalDate.parse(fromText), to = LocalDate.parse(toText);
+        checkPeriod(from, to);
+        BigDecimal opening = openingBalance(customer, from);
 
         List<Map<String, Object>> rows = erp.queryForList("WITH l AS (" + union(from.getYear(), to.getYear(),
                 "AUTOKEY, dDATE, dNO, KIND, CUST, ITEMCODE, GUM, VAT, BIGO", "KIND IN (3,4,5,6,11)") + """
@@ -104,6 +111,102 @@ public class ErpSalesService {
         result.put("closing", balance);
         result.put("rows", rows);
         return result;
+    }
+
+    /** 경영박사식 품목별 거래처 원장. 전표를 묶지 않고 행 단위로 누적 잔액을 계산한다. */
+    public Map<String, Object> ledgerDetail(int customer, String fromText, String toText) {
+        LocalDate from = LocalDate.parse(fromText), to = LocalDate.parse(toText);
+        checkPeriod(from, to);
+        BigDecimal opening = openingBalance(customer, from);
+        List<Map<String, Object>> rows = erp.queryForList("WITH l AS (" + union(from.getYear(), to.getYear(),
+                "AUTOKEY, dDATE, dNO, EDITNO, KIND, CUST, ITEMCODE, EA, PRICE, GUM, VAT, BIGO",
+                "KIND IN (3,4,5,6,11)") + """
+                ) SELECT l.AUTOKEY AS lineId, l.dDATE AS date, l.dNO AS voucherNo, l.EDITNO AS editNo,
+                         l.KIND AS kind, l.ITEMCODE AS itemCode,
+                         LTRIM(RTRIM(ISNULL(i.ITEM,''))) AS itemName,
+                         LTRIM(RTRIM(ISNULL(i.GYU,''))) AS gyu,
+                         LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS danwi,
+                         ISNULL(l.EA,0) AS ea, ISNULL(l.PRICE,0) AS price,
+                         ISNULL(l.GUM,0) AS gum, ISNULL(l.VAT,0) AS vat,
+                         LTRIM(RTRIM(ISNULL(l.BIGO,''))) AS remark,
+                         (%s) AS change
+                FROM l LEFT JOIN ITEM i ON i.CODE=l.ITEMCODE AND l.ITEMCODE >= 100
+                WHERE l.CUST=? AND l.dDATE BETWEEN ? AND ?
+                ORDER BY l.dDATE, l.dNO, l.EDITNO, l.AUTOKEY
+                """.formatted(EFFECT.replace("KIND", "l.KIND").replace("GUM", "l.GUM").replace("VAT", "l.VAT")),
+                customer, from.format(ERP_DATE), to.format(ERP_DATE));
+        BigDecimal balance = opening;
+        for (Map<String, Object> row : rows) {
+            Object ch = row.get("change");
+            BigDecimal delta = ch instanceof BigDecimal bd ? bd : new BigDecimal(String.valueOf(ch == null ? 0 : ch));
+            balance = balance.add(delta);
+            row.put("balance", balance);
+        }
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("customer", customer);
+        result.put("name", receiving.vendorName(customer));
+        result.put("opening", opening);
+        result.put("closing", balance);
+        result.put("rows", rows);
+        return result;
+    }
+
+    /** 기간 내 매출 전표 개별 품목 행 조회(전체보기용, 최대 5,000건). */
+    public Map<String, Object> saleLines(String fromText, String toText, String q) {
+        LocalDate from = LocalDate.parse(fromText), to = LocalDate.parse(toText);
+        checkPeriod(from, to);
+        String keyword = q == null ? "" : q.trim();
+        List<Map<String, Object>> found = saleLinesExact(from, to, keyword);
+        if (!keyword.isEmpty() && HangulKeyboard.looksLikeMistypedHangul(keyword)) {
+            Map<Object, Map<String, Object>> merged = new LinkedHashMap<>();
+            for (Map<String, Object> row : found) merged.put(row.get("lineId"), row);
+            for (Map<String, Object> row : saleLinesExact(from, to, HangulKeyboard.toHangul(keyword))) {
+                merged.putIfAbsent(row.get("lineId"), row);
+            }
+            found = new ArrayList<>(merged.values());
+            found.sort(java.util.Comparator
+                    .comparing((Map<String, Object> r) -> String.valueOf(r.get("date")))
+                    .thenComparingInt(r -> ((Number) r.get("voucherNo")).intValue())
+                    .thenComparingInt(r -> ((Number) r.get("vendorCode")).intValue())
+                    .thenComparingInt(r -> r.get("editNo") == null ? 0 : ((Number) r.get("editNo")).intValue())
+                    .thenComparingLong(r -> ((Number) r.get("lineId")).longValue()));
+        }
+        boolean truncated = found.size() > MAX_DETAIL_LINES;
+        List<Map<String, Object>> rows = truncated ? new ArrayList<>(found.subList(0, MAX_DETAIL_LINES)) : found;
+        return Map.of("rows", rows, "truncated", truncated);
+    }
+
+    private List<Map<String, Object>> saleLinesExact(LocalDate from, LocalDate to, String keyword) {
+        String ilUnion = union(from.getYear(), to.getYear(),
+                "AUTOKEY, dDATE, dNO, EDITNO, KIND, CUST, ITEMCODE, EA, PRICE, GUM, VAT, BIGO", "KIND=3");
+        String searchClause = keyword.isEmpty() ? "" :
+                " AND (g.NAME LIKE ? OR EXISTS (SELECT 1 FROM l sx"
+                        + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
+                        + " WHERE sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
+                        + " AND (ix.ITEM LIKE ? OR ix.GYU LIKE ?)))";
+        List<Object> args = new ArrayList<>();
+        args.add(from.format(ERP_DATE));
+        args.add(to.format(ERP_DATE));
+        if (!keyword.isEmpty()) {
+            String like = "%" + keyword + "%";
+            args.add(like);
+            args.add(like);
+            args.add(like);
+        }
+        return erp.queryForList("WITH l AS (" + ilUnion + """
+                ) SELECT TOP (%d) l.AUTOKEY AS lineId, l.dDATE AS date, l.dNO AS voucherNo,
+                         l.CUST AS vendorCode, LTRIM(RTRIM(ISNULL(g.NAME,''))) AS vendorName,
+                         l.EDITNO AS editNo, l.KIND AS kind, l.ITEMCODE AS itemCode,
+                         LTRIM(RTRIM(ISNULL(i.ITEM,''))) AS itemName,
+                         LTRIM(RTRIM(ISNULL(i.GYU,''))) AS gyu,
+                         LTRIM(RTRIM(ISNULL(i.DANWI,''))) AS danwi,
+                         ISNULL(l.EA,0) AS ea, ISNULL(l.PRICE,0) AS price,
+                         ISNULL(l.GUM,0) AS gum, ISNULL(l.VAT,0) AS vat,
+                         LTRIM(RTRIM(ISNULL(l.BIGO,''))) AS remark
+                FROM l LEFT JOIN GURAE g ON g.CODE=l.CUST LEFT JOIN ITEM i ON i.CODE=l.ITEMCODE AND l.ITEMCODE >= 100
+                WHERE l.dDATE BETWEEN ? AND ?%s
+                ORDER BY l.dDATE, l.dNO, l.CUST, l.EDITNO, l.AUTOKEY
+                """.formatted(MAX_DETAIL_LINES + 1, searchClause), args.toArray());
     }
 
     /** 매출 집계. cost 는 판매 당시 원가가 아니라 지금 입고가(ITEM.INPR)로 계산한 추정 원가다. */
