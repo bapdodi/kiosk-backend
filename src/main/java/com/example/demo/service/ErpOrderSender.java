@@ -112,12 +112,9 @@ public class ErpOrderSender {
             );
         }
 
-        // 전표번호 자기검증: 경영박사가 같은 순간 같은 dNO 를 쓰면 한 전표에 남의 줄이 섞인다.
-        // 겹쳤으면 롤백하고 outbox 가 다음 주기에 새 번호로 다시 보낸다.
-        Integer foreign = erpJdbcTemplate.queryForObject(
-                "SELECT COUNT(*) FROM " + ilTable + " WHERE dDATE = ? AND dNO = ? AND ISNULL(BIGO2,'') <> ?",
-                Integer.class, erpDate, orderDno, tag);
-        if (foreign != null && foreign > 0) {
+        // 전표번호 자기검증: 경영박사가 같은 순간 같은 dNO 를 쓰거나 JUNPO 잠금을 잡았으면 롤백하고
+        // outbox 가 다음 주기에 새 번호로 다시 보낸다.
+        if (ErpVoucherLock.hasVoucherConflict(erpJdbcTemplate, ilTable, erpDate, orderDno, tag)) {
             throw new IllegalStateException("ERP 전표번호 " + orderDno + " 가 다른 전표와 겹쳐 다시 보냅니다.");
         }
 
@@ -133,14 +130,10 @@ public class ErpOrderSender {
 
     /**
      * 당일 전표번호 채번. 우리 쪽 동시 전송(주문·입고)은 앱 잠금으로 직렬화한다.
-     * IL 테이블에 잠금 힌트를 걸면 dDATE 인덱스가 없어 테이블 X 잠금이 돼 경영박사가 멈춘다.
-     * 경영박사는 MAX+1 을 미리 뽑아 두고 나중에 저장하므로 우리는 MAX+2 를 써서 그 번호를 비켜 간다.
+     * IL 원장과 경영박사 전표 잠금(JUNPO)의 최대 번호를 함께 보고 +2 를 써서 충돌을 피한다.
      */
     private int nextVoucherNo(String ilTable, String erpDate) {
-        ErpVoucherLock.acquire(erpJdbcTemplate, ilTable);
-        Integer max = erpJdbcTemplate.queryForObject(
-                "SELECT ISNULL(MAX(dNO),0) FROM " + ilTable + " WHERE dDATE = ?", Integer.class, erpDate);
-        return (max != null ? max : 0) + 2;
+        return ErpVoucherLock.nextVoucherNo(erpJdbcTemplate, ilTable, erpDate);
     }
 
     /**

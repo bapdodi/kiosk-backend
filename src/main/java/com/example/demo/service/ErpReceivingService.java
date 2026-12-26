@@ -1172,9 +1172,7 @@ public class ErpReceivingService {
 
     /** 미리보기용 예상 전표번호. 실제 번호는 저장 트랜잭션 안에서 다시 채번된다. */
     private int previewDno(String ilTable, String dDate) {
-        Integer max = erpJdbcTemplate.queryForObject(
-                "SELECT ISNULL(MAX(dNO),0) FROM " + ilTable + " WHERE dDATE = ?", Integer.class, dDate);
-        return (max == null ? 0 : max) + 1;
+        return ErpVoucherLock.previewNextVoucherNo(erpJdbcTemplate, ilTable, dDate);
     }
 
     Map<String, Object> findItem(int itemCode) {
