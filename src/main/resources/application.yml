@@ -49,6 +49,10 @@ vision:
   # 비전 서비스의 ERP 매출 읽기 전용 브리지. 비어 있으면 접근 거부.
   erp-bridge-token: ${VISION_ERP_BRIDGE_TOKEN:}
 
+fax:
+  # 모바일팩스 수집 크론 스크립트용 업로드 토큰. 비어 있으면 등록 요청 거부.
+  ingest-token: ${FAX_INGEST_TOKEN:}
+
 # 업로드 이미지 저장소(MinIO / S3 호환). 값은 backend/.env 또는 docker-compose 로 주입한다.
 # 객체 키 = 파일명, 서빙 URL 은 기존과 동일하게 /uploads/<파일명> 을 백엔드가 MinIO 에서 프록시한다.
 storage:
