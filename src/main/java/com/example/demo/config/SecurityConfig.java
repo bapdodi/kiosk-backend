@@ -31,6 +31,8 @@ public class SecurityConfig {
         http
                 .csrf(csrf -> csrf.disable())
                 .cors(cors -> cors.configurationSource(corsConfigurationSource()))
+                // 관리자 팩스 미리보기 iframe(/api/faxes/admin/{id}/file)을 같은 출처에서 열 수 있게 허용한다.
+                .headers(headers -> headers.frameOptions(frame -> frame.sameOrigin()))
                 .authorizeHttpRequests(auth -> auth
                         .requestMatchers("/api/*/admin/**", "/api/*/admin",
                                 // 상품 사진 업로드. 관리자 화면만 쓰는데 경로가 위 규칙에서 빠져 있었다.

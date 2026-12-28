@@ -24,10 +24,17 @@ spring:
       hibernate:
         format_sql: false
         dialect: org.hibernate.dialect.PostgreSQLDialect
+  session:
+    timeout: 7d
+    jdbc:
+      initialize-schema: never
 
 server:
   # 기본값 8080. 로컬에서 8080 이 점유된 경우 .env 의 SERVER_PORT 로 override (예: 8093).
   port: ${SERVER_PORT:8080}
+  servlet:
+    session:
+      timeout: 7d
   compression:
     enabled: true
     min-response-size: 1024

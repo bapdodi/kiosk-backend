@@ -109,6 +109,7 @@ class FaxControllerTest {
         mockMvc.perform(get("/api/faxes/admin/1/file"))
                 .andExpect(status().isOk())
                 .andExpect(header().string("Content-Type", "application/pdf"))
+                .andExpect(header().string("X-Frame-Options", "SAMEORIGIN"))
                 .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("inline;")));
 
         given(faxService.openFile(1L)).willReturn(
