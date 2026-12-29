@@ -21,6 +21,8 @@ public class CustomerStampService {
         String code = order.getErpCustomerCode();
         if (code == null || code.isBlank()) return;
         code = code.trim();
+        // 비회원 주문이 모이는 거래처 '3 번'(프런트 CustomerSelect 와 같은 코드).
+        if ("1196".equals(code)) return;
         var customer = customers.findByErpCode(code);
         // 비회원 공용 계정은 서로 다른 손님을 구별할 수 없으므로 적립하지 않는다.
         if (customer.isEmpty()) return;
