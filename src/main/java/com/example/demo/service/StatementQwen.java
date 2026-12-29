@@ -2,6 +2,7 @@ package com.example.demo.service;
 
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -83,20 +84,35 @@ public class StatementQwen {
 
     public Reading read(byte[] data) throws Exception {
         List<JsonNode> answers = new ArrayList<>();
-        if (new String(data, 0, Math.min(4, data.length), java.nio.charset.StandardCharsets.ISO_8859_1).equals("%PDF")) {
+        if (isPdf(data)) {
             try (PDDocument doc = Loader.loadPDF(data)) {
                 PDFRenderer renderer = new PDFRenderer(doc);
                 for (int i = 0; i < doc.getNumberOfPages(); i++) {
-                    BufferedImage image = renderer.renderImageWithDPI(i, DPI, ImageType.GRAY);
-                    ByteArrayOutputStream png = new ByteArrayOutputStream();
-                    ImageIO.write(image, "png", png);
-                    answers.add(ask(png.toByteArray()));
+                    answers.add(ask(png(renderer, i)));
                 }
             }
         } else {
             answers.add(ask(data));
         }
         return combine(answers);
+    }
+
+    static boolean isPdf(byte[] data) {
+        return new String(data, 0, Math.min(4, data.length), java.nio.charset.StandardCharsets.ISO_8859_1).equals("%PDF");
+    }
+
+    /** PDF 의 한 쪽(0부터)을 PNG 로. 없는 쪽이면 null. */
+    static byte[] pagePng(byte[] pdf, int page) throws IOException {
+        try (PDDocument doc = Loader.loadPDF(pdf)) {
+            return page < 0 || page >= doc.getNumberOfPages() ? null : png(new PDFRenderer(doc), page);
+        }
+    }
+
+    private static byte[] png(PDFRenderer renderer, int page) throws IOException {
+        BufferedImage image = renderer.renderImageWithDPI(page, DPI, ImageType.GRAY);
+        ByteArrayOutputStream png = new ByteArrayOutputStream();
+        ImageIO.write(image, "png", png);
+        return png.toByteArray();
     }
 
     /** 한 쪽이라도 거래명세서면 거래명세서 팩스다. 표지·내역서 쪽은 초안에 섞이지 않게 버린다. */
