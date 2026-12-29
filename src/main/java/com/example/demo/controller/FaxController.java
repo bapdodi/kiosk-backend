@@ -27,6 +27,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 import com.example.demo.entity.FaxMessage;
 import com.example.demo.service.FaxService;
+import com.example.demo.service.FaxStatementService;
 import com.example.demo.service.FaxService.FaxStream;
 
 /**
@@ -39,12 +40,15 @@ import com.example.demo.service.FaxService.FaxStream;
 public class FaxController {
 
     private final FaxService faxService;
+    private final FaxStatementService faxStatementService;
     private final String ingestToken;
 
     public FaxController(
             FaxService faxService,
+            FaxStatementService faxStatementService,
             @Value("${fax.ingest-token:}") String ingestToken) {
         this.faxService = faxService;
+        this.faxStatementService = faxStatementService;
         this.ingestToken = ingestToken;
     }
 
@@ -73,6 +77,20 @@ public class FaxController {
                 .cacheControl(CacheControl.maxAge(Duration.ofMinutes(10)).cachePrivate())
                 .header(HttpHeaders.CONTENT_DISPOSITION, disposition.toString())
                 .body(new InputStreamResource(stream.stream()));
+    }
+
+    /** 종류를 잘못 가렸거나 읽기에 실패한 팩스를 다시 읽는다(뒤에서 읽으므로 바로 끝나지 않는다). */
+    @PostMapping("/admin/{id}/reread")
+    public ResponseEntity<Void> reread(@PathVariable Long id) {
+        faxStatementService.reread(id);
+        return ResponseEntity.noContent().build();
+    }
+
+    /** 이 팩스로 입고 전표를 저장했다고 표시한다. */
+    @PostMapping("/admin/{id}/entered")
+    public ResponseEntity<Void> entered(@PathVariable Long id) {
+        faxStatementService.markEntered(id);
+        return ResponseEntity.noContent().build();
     }
 
     @DeleteMapping("/admin/{id}")

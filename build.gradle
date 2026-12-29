@@ -32,6 +32,8 @@ dependencies {
 	implementation 'io.micrometer:micrometer-registry-prometheus'
 	// MinIO(S3 호환) 오브젝트 스토리지 클라이언트. 업로드 이미지를 로컬 디스크 대신 MinIO 에 저장한다.
 	implementation 'io.minio:minio:8.5.14'
+	// 팩스 PDF 를 쪽 그림으로 바꿔 Qwen 에 보낸다(Qwen 은 PDF 를 못 읽는다).
+	implementation 'org.apache.pdfbox:pdfbox:3.0.8'
 	runtimeOnly 'com.microsoft.sqlserver:mssql-jdbc'
 	developmentOnly 'org.springframework.boot:spring-boot-devtools'
 	runtimeOnly 'org.postgresql:postgresql'

@@ -185,7 +185,7 @@ public class ErpStatementService {
     }
 
     @SuppressWarnings("unchecked")
-    Map<String, Object> draftsFrom(List<Map<String, Object>> pages) {
+    public Map<String, Object> draftsFrom(List<Map<String, Object>> pages) {
         List<Map<String, String>> vendors = new ArrayList<>();
         for (Map<String, Object> v : erp.queryForList(
                 "SELECT CODE, LTRIM(RTRIM(NAME)) AS NAME, REPLACE(LTRIM(RTRIM(ISNULL(SAUP,''))),'-','') AS SAUP"
