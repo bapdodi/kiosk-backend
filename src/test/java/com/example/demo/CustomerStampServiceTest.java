@@ -40,7 +40,8 @@ class CustomerStampServiceTest {
     @Test
     void 비회원과_없는_고객은_적립하지_않는다() {
         when(customers.findByErpCode("GUEST")).thenReturn(Optional.of(Customer.builder().erpCode("GUEST").name("1").build()));
-        for (String code : new String[]{null, "", "GUEST", "UNKNOWN"}) {
+        when(customers.findByErpCode("1196")).thenReturn(Optional.of(Customer.builder().erpCode("1196").name("3 번").build()));
+        for (String code : new String[]{null, "", "GUEST", " 1196 ", "UNKNOWN"}) {
             Order order = Order.builder().erpCustomerCode(code).build();
             service.award(order);
             assertNull(order.getStampCount());
