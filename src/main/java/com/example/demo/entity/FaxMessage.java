@@ -2,6 +2,8 @@ package com.example.demo.entity;
 
 import java.time.LocalDateTime;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -55,4 +57,18 @@ public class FaxMessage {
 
     @Column(nullable = false)
     private LocalDateTime receivedAt;
+
+    /** statement(거래명세서) / ledger(월 내역서·원장) / other. null 이면 아직 안 읽었다. */
+    @Column(length = 20)
+    private String statementKind;
+
+    @JsonIgnore
+    @Column(columnDefinition = "text")
+    private String statementJson;
+
+    @Column(nullable = false)
+    private int statementAttempts;
+
+    /** 이 팩스로 입고 전표를 저장한 시각. */
+    private LocalDateTime statementEnteredAt;
 }

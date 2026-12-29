@@ -33,6 +33,7 @@ import com.example.demo.entity.FaxMessage;
 import com.example.demo.service.CustomUserDetailsService;
 import com.example.demo.service.FaxService;
 import com.example.demo.service.FaxService.FaxStream;
+import com.example.demo.service.FaxStatementService;
 
 @WebMvcTest(FaxController.class)
 @Import(SecurityConfig.class)
@@ -44,6 +45,9 @@ class FaxControllerTest {
 
     @MockBean
     private FaxService faxService;
+
+    @MockBean
+    private FaxStatementService faxStatementService;
 
     @MockBean
     private CustomUserDetailsService customUserDetailsService;

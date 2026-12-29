@@ -17,6 +17,7 @@ import org.springframework.web.multipart.MultipartFile;
 
 import com.example.demo.service.ErpReceivingService;
 import com.example.demo.service.ErpStatementService;
+import com.example.demo.service.FaxStatementService;
 import com.example.demo.service.ItemSupplierService;
 import com.example.demo.service.ErpReceivingService.VoucherRequest;
 
@@ -35,6 +36,7 @@ public class ErpReceivingController {
 
     private final ErpReceivingService erpReceivingService;
     private final ErpStatementService erpStatementService;
+    private final FaxStatementService faxStatementService;
     private final ItemSupplierService itemSupplierService;
 
     @GetMapping("/status")
@@ -133,6 +135,12 @@ public class ErpReceivingController {
     @PostMapping(value = "/statement", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> statement(@RequestParam("file") List<MultipartFile> files) {
         return handle(() -> erpStatementService.parse(files));
+    }
+
+    /** 이미 읽어 둔 거래명세표 팩스로 /statement 와 같은 초안을 만든다. ERP 에는 쓰지 않는다. */
+    @GetMapping("/statement/fax/{id}")
+    public ResponseEntity<?> faxStatement(@PathVariable Long id) {
+        return handle(() -> erpStatementService.draftsFrom(faxStatementService.pages(id)));
     }
 
     /** 저장한 명세서에서 거래처/품명 짝을 배운다. 맞게 제안했는지, 고쳤는지가 모두 학습된다. */
