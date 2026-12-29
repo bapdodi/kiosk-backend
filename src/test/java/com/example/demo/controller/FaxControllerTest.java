@@ -62,6 +62,9 @@ class FaxControllerTest {
                 .andExpect(status().isForbidden());
 
         verify(faxService, never()).listAll();
+
+        mockMvc.perform(get("/api/faxes/admin/1/pages/0"))
+                .andExpect(status().isForbidden());
     }
 
     @Test

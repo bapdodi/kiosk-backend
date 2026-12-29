@@ -79,6 +79,14 @@ public class FaxController {
                 .body(new InputStreamResource(stream.stream()));
     }
 
+    /** 팩스의 한 쪽(0부터)을 그림으로 준다. */
+    @GetMapping(value = "/admin/{id}/pages/{page}", produces = MediaType.IMAGE_PNG_VALUE)
+    public ResponseEntity<byte[]> page(@PathVariable Long id, @PathVariable int page) throws IOException {
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.maxAge(Duration.ofMinutes(10)).cachePrivate())
+                .body(faxService.pageImage(id, page));
+    }
+
     /** 종류를 잘못 가렸거나 읽기에 실패한 팩스를 다시 읽는다(뒤에서 읽으므로 바로 끝나지 않는다). */
     @PostMapping("/admin/{id}/reread")
     public ResponseEntity<Void> reread(@PathVariable Long id) {

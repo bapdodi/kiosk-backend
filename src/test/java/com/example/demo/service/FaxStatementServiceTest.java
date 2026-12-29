@@ -68,6 +68,18 @@ class FaxStatementServiceTest {
     }
 
     @Test
+    void pdfPageBecomesPngAndMissingPageIsNull() throws Exception {
+        java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+        try (var doc = new org.apache.pdfbox.pdmodel.PDDocument()) {
+            doc.addPage(new org.apache.pdfbox.pdmodel.PDPage());
+            doc.save(out);
+        }
+        assertEquals((byte) 'P', StatementQwen.pagePng(out.toByteArray(), 0)[1]);
+        org.junit.jupiter.api.Assertions.assertNull(StatementQwen.pagePng(out.toByteArray(), 1));
+        org.junit.jupiter.api.Assertions.assertNull(StatementQwen.pagePng(out.toByteArray(), -1));
+    }
+
+    @Test
     void answerMayBeFenced() {
         assertEquals("{\"a\":{}}", StatementQwen.jsonOnly("```json\n{\"a\":{}}\n```"));
         assertThrows(IllegalStateException.class, () -> StatementQwen.jsonOnly("모르겠습니다"));

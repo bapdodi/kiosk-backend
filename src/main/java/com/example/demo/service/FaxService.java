@@ -123,6 +123,18 @@ public class FaxService {
         }
     }
 
+    /** 화면에 띄울 팩스 한 쪽(0부터). 안드로이드 크롬은 화면 안에 PDF 를 못 띄운다. 없는 쪽이면 404. */
+    public byte[] pageImage(Long id, int page) throws IOException {
+        byte[] data;
+        try (InputStream in = openFile(id).stream()) {
+            data = in.readAllBytes();
+        }
+        // 그림으로 온 팩스는 그 자체가 한 쪽이다.
+        byte[] png = StatementQwen.isPdf(data) ? StatementQwen.pagePng(data, page) : page == 0 ? data : null;
+        if (png == null) throw new ResponseStatusException(HttpStatus.NOT_FOUND, "팩스에 없는 쪽입니다.");
+        return png;
+    }
+
     @Transactional
     public void delete(Long id) {
         FaxMessage msg = repository.findById(id).orElse(null);
