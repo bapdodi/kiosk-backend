@@ -98,8 +98,9 @@ public class ErpReceivingController {
             @RequestParam(value = "from", required = false) String from,
             @RequestParam(value = "to", required = false) String to,
             @RequestParam(value = "q", required = false) String q,
-            @RequestParam(value = "kind", defaultValue = "4") int kind) {
-        return handle(() -> erpReceivingService.erpHistory(from, to, q, kind));
+            @RequestParam(value = "kind", defaultValue = "4") int kind,
+            @RequestParam(value = "searchBy", defaultValue = "all") String searchBy) {
+        return handle(() -> erpReceivingService.erpHistory(from, to, q, kind, searchBy));
     }
 
     @PostMapping("/sales/edit")

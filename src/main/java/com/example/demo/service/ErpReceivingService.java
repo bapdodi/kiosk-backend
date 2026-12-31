@@ -449,13 +449,18 @@ public class ErpReceivingService {
 
     /** 경영박사 MSSQL의 실제 매입(KIND=4) 전표를 기간별로 조회한다. */
     public List<Map<String, Object>> erpHistory(String from, String to, String q, int kind) {
-        List<Map<String, Object>> found = erpHistoryExact(from, to, q, kind);
+        return erpHistory(from, to, q, kind, "all");
+    }
+
+    public List<Map<String, Object>> erpHistory(String from, String to, String q, int kind, String searchBy) {
+        String mode = normalizeHistorySearchBy(searchBy);
+        List<Map<String, Object>> found = erpHistoryExact(from, to, q, kind, mode);
         String keyword = q == null ? "" : q.trim();
         // 한영키를 안 누르고 친 검색어도 한글로 바꿔 한 번 더 찾는다(품목/거래처 검색과 같은 규칙).
         if (!HangulKeyboard.looksLikeMistypedHangul(keyword)) return found;
         Map<String, Map<String, Object>> merged = new LinkedHashMap<>();
         for (Map<String, Object> row : found) merged.put(historyKey(row), row);
-        for (Map<String, Object> row : erpHistoryExact(from, to, HangulKeyboard.toHangul(keyword), kind)) {
+        for (Map<String, Object> row : erpHistoryExact(from, to, HangulKeyboard.toHangul(keyword), kind, mode)) {
             merged.putIfAbsent(historyKey(row), row);
         }
         List<Map<String, Object>> all = new ArrayList<>(merged.values());
@@ -467,11 +472,21 @@ public class ErpReceivingService {
         return all;
     }
 
+    private String normalizeHistorySearchBy(String searchBy) {
+        if (searchBy == null || searchBy.isBlank()) return "all";
+        String mode = searchBy.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (mode) {
+            case "all", "vendor", "item", "gyu" -> mode;
+            default -> throw new IllegalArgumentException("검색 기준을 확인해 주세요.");
+        };
+    }
+
     private String historyKey(Map<String, Object> row) {
         return row.get("erpDate") + "|" + row.get("voucherNo") + "|" + row.get("vendorCode");
     }
 
-    private List<Map<String, Object>> erpHistoryExact(String from, String to, String q, int kind) {
+    private List<Map<String, Object>> erpHistoryExact(String from, String to, String q, int kind, String searchBy) {
+        String mode = normalizeHistorySearchBy(searchBy);
         if (kind != 3 && kind != ErpReceivingWriter.KIND_PURCHASE && kind != ErpReceivingWriter.KIND_ORDER) {
             throw new IllegalArgumentException("조회할 수 없는 전표 종류입니다.");
         }
@@ -492,11 +507,46 @@ public class ErpReceivingService {
             }
             LocalDate partFrom = year == fromDate.getYear() ? fromDate : LocalDate.of(year, 1, 1);
             LocalDate partTo = year == toDate.getYear() ? toDate : LocalDate.of(year, 12, 31);
-            String searchClause = keyword.isEmpty() ? "" :
-                    " AND (g.NAME LIKE ? OR EXISTS (SELECT 1 FROM " + table + " sx"
-                            + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
-                            + " WHERE sx.KIND=? AND sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
-                            + " AND (ix.ITEM LIKE ? OR ix.GYU LIKE ?)))";
+            String searchClause = "";
+            List<Object> args = new ArrayList<>();
+            args.add(kind);
+            args.add(partFrom.format(ERP_DATE));
+            args.add(partTo.format(ERP_DATE));
+            if (!keyword.isEmpty()) {
+                String like = "%" + keyword + "%";
+                switch (mode) {
+                    case "vendor" -> {
+                        searchClause = " AND g.NAME LIKE ?";
+                        args.add(like);
+                    }
+                    case "item" -> {
+                        searchClause = " AND EXISTS (SELECT 1 FROM " + table + " sx"
+                                + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
+                                + " WHERE sx.KIND=? AND sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
+                                + " AND ix.ITEM LIKE ?)";
+                        args.add(kind);
+                        args.add(like);
+                    }
+                    case "gyu" -> {
+                        searchClause = " AND EXISTS (SELECT 1 FROM " + table + " sx"
+                                + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
+                                + " WHERE sx.KIND=? AND sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
+                                + " AND ix.GYU LIKE ?)";
+                        args.add(kind);
+                        args.add(like);
+                    }
+                    default -> {
+                        searchClause = " AND (g.NAME LIKE ? OR EXISTS (SELECT 1 FROM " + table + " sx"
+                                + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
+                                + " WHERE sx.KIND=? AND sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
+                                + " AND (ix.ITEM LIKE ? OR ix.GYU LIKE ?)))";
+                        args.add(like);
+                        args.add(kind);
+                        args.add(like);
+                        args.add(like);
+                    }
+                }
+            }
             String sql = "SELECT l.dDATE AS erpDate, l.dNO AS voucherNo, l.CUST AS vendorCode,"
                             + " LTRIM(RTRIM(ISNULL(g.NAME,''))) AS vendorName, COUNT(*) AS lineCount,"
                             + " SUM(CASE WHEN l.GUM < 0 THEN -l.GUM ELSE 0 END) AS returnsAmount, SUM(ISNULL(l.GUM,0)) AS totalAmount, SUM(ISNULL(l.VAT,0)) AS totalVat,"
@@ -505,17 +555,6 @@ public class ErpReceivingService {
                             + " LEFT JOIN GURAE g ON g.CODE=l.CUST LEFT JOIN ITEM i ON i.CODE=l.ITEMCODE"
                             + " WHERE l.KIND=? AND l.dDATE BETWEEN ? AND ?" + searchClause
                             + " GROUP BY l.dDATE,l.dNO,l.CUST,g.NAME ORDER BY l.dDATE DESC,l.dNO DESC";
-            List<Object> args = new ArrayList<>();
-            args.add(kind);
-            args.add(partFrom.format(ERP_DATE));
-            args.add(partTo.format(ERP_DATE));
-            if (!keyword.isEmpty()) {
-                String like = "%" + keyword + "%";
-                args.add(like);
-                args.add(kind);
-                args.add(like);
-                args.add(like);
-            }
             result.addAll(erpJdbcTemplate.queryForList(sql, args.toArray()));
         }
 

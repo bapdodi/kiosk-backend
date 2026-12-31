@@ -295,4 +295,41 @@ class ErpReceivingServiceTest {
         service.erpHistory("2026-12-01", "2026-12-26", "", 13);
         verify(writer, org.mockito.Mockito.times(1)).syncMissingBaljuRecords("IL26");
     }
+
+    @Test
+    void erpHistory는_searchBy에_따라_상호_품명_규격_전체_조건을_만들고_잘못된_값은_거부한다() {
+        when(erp.queryForList(org.mockito.ArgumentMatchers.contains("GROUP BY l.dDATE"), any(Object[].class)))
+                .thenReturn(List.of());
+
+        service.erpHistory("2026-12-01", "2026-12-26", "원우", 3, "vendor");
+        service.erpHistory("2026-12-01", "2026-12-26", "볼밸브", 3, "item");
+        service.erpHistory("2026-12-01", "2026-12-26", "15A", 3, "gyu");
+        service.erpHistory("2026-12-01", "2026-12-26", "동관", 3, "all");
+
+        org.mockito.ArgumentCaptor<String> sqlCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.ArgumentCaptor<Object[]> argsCaptor = org.mockito.ArgumentCaptor.forClass(Object[].class);
+        verify(erp, org.mockito.Mockito.times(5)).queryForList(sqlCaptor.capture(), argsCaptor.capture());
+
+        List<String> sqls = sqlCaptor.getAllValues();
+        List<Object[]> argsList = argsCaptor.getAllValues();
+
+        assertTrue(sqls.get(0).contains("AND g.NAME LIKE ?") && !sqls.get(0).contains("EXISTS"));
+        assertEquals(List.of(3, "26.12.01", "26.12.26", "%원우%"), List.of(argsList.get(0)));
+
+        assertTrue(sqls.get(1).contains("AND ix.ITEM LIKE ?") && !sqls.get(1).contains("g.NAME LIKE ?") && !sqls.get(1).contains("ix.GYU LIKE ?"));
+        assertEquals(List.of(3, "26.12.01", "26.12.26", 3, "%볼밸브%"), List.of(argsList.get(1)));
+
+        assertTrue(sqls.get(2).contains("AND ix.GYU LIKE ?") && !sqls.get(2).contains("g.NAME LIKE ?") && !sqls.get(2).contains("ix.ITEM LIKE ?"));
+        assertEquals(List.of(3, "26.12.01", "26.12.26", 3, "%15A%"), List.of(argsList.get(2)));
+
+        // 영문자가 포함된 규격 검색어("15A")의 한영 변환 재조회도 동일한 gyu 조건을 유지한다.
+        assertTrue(sqls.get(3).contains("AND ix.GYU LIKE ?") && !sqls.get(3).contains("g.NAME LIKE ?") && !sqls.get(3).contains("ix.ITEM LIKE ?"));
+        assertEquals(List.of(3, "26.12.01", "26.12.26", 3, "%15ㅁ%"), List.of(argsList.get(3)));
+
+        assertTrue(sqls.get(4).contains("g.NAME LIKE ?") && sqls.get(4).contains("ix.ITEM LIKE ?") && sqls.get(4).contains("ix.GYU LIKE ?"));
+        assertEquals(List.of(3, "26.12.01", "26.12.26", "%동관%", 3, "%동관%", "%동관%"), List.of(argsList.get(4)));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.erpHistory("2026-12-01", "2026-12-26", "원우", 3, "unknown"));
+    }
 }
