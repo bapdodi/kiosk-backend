@@ -123,4 +123,50 @@ class ErpSalesServiceTest {
         org.junit.jupiter.api.Assertions.assertEquals(true, result.get("truncated"));
         org.junit.jupiter.api.Assertions.assertEquals(5000, ((List<?>) result.get("rows")).size());
     }
+
+    @Test
+    void saleLinesFiltersBySearchByAndRejectsInvalidMode() {
+        when(erp.queryForList(contains("TOP (5001)"), any(Object[].class))).thenReturn(List.of());
+
+        service.saleLines("2026-12-01", "2026-12-26", "원우", "vendor");
+        service.saleLines("2026-12-01", "2026-12-26", "볼밸브", "item");
+        service.saleLines("2026-12-01", "2026-12-26", "15A", "gyu");
+        service.saleLines("2026-12-01", "2026-12-26", "동관", "all");
+
+        org.mockito.ArgumentCaptor<String> sqlCaptor = org.mockito.ArgumentCaptor.forClass(String.class);
+        org.mockito.ArgumentCaptor<Object[]> argsCaptor = org.mockito.ArgumentCaptor.forClass(Object[].class);
+        verify(erp, org.mockito.Mockito.times(5)).queryForList(sqlCaptor.capture(), argsCaptor.capture());
+
+        List<String> sqls = sqlCaptor.getAllValues();
+        List<Object[]> argsList = argsCaptor.getAllValues();
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sqls.get(0).contains("AND g.NAME LIKE ?") && !sqls.get(0).contains("EXISTS"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                List.of("26.12.01", "26.12.26", "%원우%"), List.of(argsList.get(0)));
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sqls.get(1).contains("AND ix.ITEM LIKE ?") && !sqls.get(1).contains("g.NAME LIKE ?") && !sqls.get(1).contains("ix.GYU LIKE ?"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                List.of("26.12.01", "26.12.26", "%볼밸브%"), List.of(argsList.get(1)));
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sqls.get(2).contains("AND ix.GYU LIKE ?") && !sqls.get(2).contains("g.NAME LIKE ?") && !sqls.get(2).contains("ix.ITEM LIKE ?"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                List.of("26.12.01", "26.12.26", "%15A%"), List.of(argsList.get(2)));
+
+        // 영문자가 포함된 규격 검색어("15A")의 한영 변환 재조회도 동일한 gyu 조건을 유지한다.
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sqls.get(3).contains("AND ix.GYU LIKE ?") && !sqls.get(3).contains("g.NAME LIKE ?") && !sqls.get(3).contains("ix.ITEM LIKE ?"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                List.of("26.12.01", "26.12.26", "%15ㅁ%"), List.of(argsList.get(3)));
+
+        org.junit.jupiter.api.Assertions.assertTrue(
+                sqls.get(4).contains("g.NAME LIKE ?") && sqls.get(4).contains("ix.ITEM LIKE ?") && sqls.get(4).contains("ix.GYU LIKE ?"));
+        org.junit.jupiter.api.Assertions.assertEquals(
+                List.of("26.12.01", "26.12.26", "%동관%", "%동관%", "%동관%"), List.of(argsList.get(4)));
+
+        assertThrows(IllegalArgumentException.class,
+                () -> service.saleLines("2026-12-01", "2026-12-26", "원우", "invalid"));
+    }
 }

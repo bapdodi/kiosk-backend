@@ -153,14 +153,19 @@ public class ErpSalesService {
 
     /** 기간 내 매출 전표 개별 품목 행 조회(전체보기용, 최대 5,000건). */
     public Map<String, Object> saleLines(String fromText, String toText, String q) {
+        return saleLines(fromText, toText, q, "all");
+    }
+
+    public Map<String, Object> saleLines(String fromText, String toText, String q, String searchBy) {
+        String mode = normalizeSearchBy(searchBy);
         LocalDate from = LocalDate.parse(fromText), to = LocalDate.parse(toText);
         checkPeriod(from, to);
         String keyword = q == null ? "" : q.trim();
-        List<Map<String, Object>> found = saleLinesExact(from, to, keyword);
+        List<Map<String, Object>> found = saleLinesExact(from, to, keyword, mode);
         if (!keyword.isEmpty() && HangulKeyboard.looksLikeMistypedHangul(keyword)) {
             Map<Object, Map<String, Object>> merged = new LinkedHashMap<>();
             for (Map<String, Object> row : found) merged.put(row.get("lineId"), row);
-            for (Map<String, Object> row : saleLinesExact(from, to, HangulKeyboard.toHangul(keyword))) {
+            for (Map<String, Object> row : saleLinesExact(from, to, HangulKeyboard.toHangul(keyword), mode)) {
                 merged.putIfAbsent(row.get("lineId"), row);
             }
             found = new ArrayList<>(merged.values());
@@ -176,22 +181,53 @@ public class ErpSalesService {
         return Map.of("rows", rows, "truncated", truncated);
     }
 
-    private List<Map<String, Object>> saleLinesExact(LocalDate from, LocalDate to, String keyword) {
+    private String normalizeSearchBy(String searchBy) {
+        if (searchBy == null || searchBy.isBlank()) return "all";
+        String mode = searchBy.trim().toLowerCase(java.util.Locale.ROOT);
+        return switch (mode) {
+            case "all", "vendor", "item", "gyu" -> mode;
+            default -> throw new IllegalArgumentException("검색 기준을 확인해 주세요.");
+        };
+    }
+
+    private List<Map<String, Object>> saleLinesExact(LocalDate from, LocalDate to, String keyword, String mode) {
         String ilUnion = union(from.getYear(), to.getYear(),
                 "AUTOKEY, dDATE, dNO, EDITNO, KIND, CUST, ITEMCODE, EA, PRICE, GUM, VAT, BIGO", "KIND=3");
-        String searchClause = keyword.isEmpty() ? "" :
-                " AND (g.NAME LIKE ? OR EXISTS (SELECT 1 FROM l sx"
-                        + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
-                        + " WHERE sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
-                        + " AND (ix.ITEM LIKE ? OR ix.GYU LIKE ?)))";
+        String searchClause = "";
         List<Object> args = new ArrayList<>();
         args.add(from.format(ERP_DATE));
         args.add(to.format(ERP_DATE));
         if (!keyword.isEmpty()) {
             String like = "%" + keyword + "%";
-            args.add(like);
-            args.add(like);
-            args.add(like);
+            switch (mode) {
+                case "vendor" -> {
+                    searchClause = " AND g.NAME LIKE ?";
+                    args.add(like);
+                }
+                case "item" -> {
+                    searchClause = " AND EXISTS (SELECT 1 FROM l sx"
+                            + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
+                            + " WHERE sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
+                            + " AND ix.ITEM LIKE ?)";
+                    args.add(like);
+                }
+                case "gyu" -> {
+                    searchClause = " AND EXISTS (SELECT 1 FROM l sx"
+                            + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
+                            + " WHERE sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
+                            + " AND ix.GYU LIKE ?)";
+                    args.add(like);
+                }
+                default -> {
+                    searchClause = " AND (g.NAME LIKE ? OR EXISTS (SELECT 1 FROM l sx"
+                            + " JOIN ITEM ix ON ix.CODE=sx.ITEMCODE"
+                            + " WHERE sx.dDATE=l.dDATE AND sx.dNO=l.dNO AND sx.CUST=l.CUST"
+                            + " AND (ix.ITEM LIKE ? OR ix.GYU LIKE ?)))";
+                    args.add(like);
+                    args.add(like);
+                    args.add(like);
+                }
+            }
         }
         return erp.queryForList("WITH l AS (" + ilUnion + """
                 ) SELECT TOP (%d) l.AUTOKEY AS lineId, l.dDATE AS date, l.dNO AS voucherNo,

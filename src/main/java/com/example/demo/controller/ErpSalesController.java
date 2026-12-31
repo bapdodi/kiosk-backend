@@ -44,8 +44,9 @@ public class ErpSalesController {
 
     @GetMapping("/lines")
     public Map<String, Object> saleLines(@RequestParam String from, @RequestParam String to,
-            @RequestParam(value = "q", required = false) String q) {
-        return service.saleLines(from, to, q);
+            @RequestParam(value = "q", required = false) String q,
+            @RequestParam(value = "searchBy", defaultValue = "all") String searchBy) {
+        return service.saleLines(from, to, q, searchBy);
     }
 
     @GetMapping("/summary")
